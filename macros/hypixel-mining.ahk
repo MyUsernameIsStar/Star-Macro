@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.2
+; @version: v1.3
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -88,6 +88,7 @@ lastTarget := []
 debugDone := 0
 useReadout := false
 badSpots := []
+emptyReads := 0
 
 gW := A_ScreenWidth
 gH := A_ScreenHeight
@@ -363,7 +364,18 @@ WaitMineable(ms) {
 }
 
 MarkBad(t) {
-    global badSpots
+    global badSpots, useReadout, emptyReads
+    ; If the readout is empty again and again right on a target, it has probably been switched off in the game:
+    ; go back to judging by colors instead of standing around.
+    if ReadTargetedBlock() = "" {
+        emptyReads++
+        if emptyReads >= 4 {
+            useReadout := false
+            emptyReads := 0
+            Note "block readout not visible, using colors instead"
+        }
+    } else
+        emptyReads := 0
     badSpots.Push([t[1], t[2]])
     if badSpots.Length > 40
         badSpots.RemoveAt(1)
