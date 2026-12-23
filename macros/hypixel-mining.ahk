@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.8
+; @version: v2.0
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -12,6 +12,7 @@
 #Include "%A_ScriptDir%\lib\blockreader.ahk"
 #Include "%A_ScriptDir%\lib\modlink.ahk"
 #Include "%A_ScriptDir%\lib\blocks.ahk"
+#Include "%A_ScriptDir%\lib\modmine.ahk"
 CoordMode "Mouse", "Screen"
 
 ; ---- Which blocks count --------------------------------------------------------------------
@@ -142,6 +143,27 @@ Start() {
         MsgBox "Not started: the Minecraft window is not active, or WinMatch does not match it."
         return
     }
+    ; With the BlockProbe mod the macro works from its coordinates only: no screen scanning at all.
+    useMod := IsObject(ModRead())
+    badBlocks := Map()
+    if useMod {
+        BlocksWriteWanted(BlockOn)
+        if !ModCalibrate() {
+            MsgBox "Not started: turning the view did not show up in the mod's data. Are you in a world, with no menu open?"
+            return
+        }
+        mined := 0
+        stuckCount := 0
+        searchFails := 0
+        startTick := A_TickCount
+        nextBreakAt := BreakEveryMin[2] > 0 ? A_TickCount + Random(BreakEveryMin[1], BreakEveryMin[2]) * 60000 : 0
+        Sleep 400
+        running := true
+        SetStatus(true)
+        Note "mining by BlockProbe coordinates, " Round(CountsPerDeg, 1) " counts per degree (" Overlay_KeyOf("stop") " stops)"
+        SetTimer ModLoop, -1
+        return
+    }
     if PaletteCount() = 0 {
         MsgBox "Not started: no block colors are on. Turn a block type on in BlockOn, or aim at a block and press " Overlay_KeyOf("learn") "."
         return
@@ -156,12 +178,7 @@ Start() {
     ; reliable than judging colors; the colors are only a fallback and a way to find blocks in the picture.
     if GrabScreen()
         useReadout := ReadTargetedBlock() != "" || debugDone = 1
-    ; With the BlockProbe mod installed, blocks beyond reach are known exactly (name and distance).
-    useMod := IsObject(ModRead())
-    badBlocks := Map()
-    if useMod
-        BlocksWriteWanted(BlockOn)
-    Note useMod ? "BlockProbe mod found" : "no BlockProbe mod, using the screen only"
+    Note "no BlockProbe mod found, using the screen"
     if !calibrated && !CalibrateAim()
         Note "aim calibration did not work, using CountsPerPixel " CountsPerPixel
     mined := 0
@@ -348,6 +365,10 @@ CalibrateNow() {
     }
     if !WinActive(WinMatch) {
         Note "open Minecraft first"
+        return
+    }
+    if IsObject(ModRead()) {
+        Note ModCalibrate() ? "aim calibrated by the mod: " Round(CountsPerDeg, 1) " counts per degree" : "calibration failed, are you in a world?"
         return
     }
     Note CalibrateAim() ? "aim calibrated: " CountsPerPixel " counts per pixel" : "calibration failed, try again looking at a wall"

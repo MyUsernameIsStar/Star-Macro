@@ -1,0 +1,237 @@
+; Mining driven only by the BlockProbe mod: no screen grabs, no color search, no readout reading.
+; The mod says where the blocks are (mc_blocks.txt), what the crosshair is on and where the camera points
+; (mc_state.txt); this file turns that into aiming, mining and walking.
+; Needs modlink.ahk and blocks.ahk, plus the macro's Ready(), PressMine(), ReleaseMine(), HumanMove(), MouseRel(),
+; WalkForward(), SearchTurn(), TakeBreak(), Approach(), NudgeForward(), IsWantedId(), SetState(), Note().
+CountsPerDeg := 0       ; mouse counts for one degree of view turn, measured by ModCalibrate()
+
+; Degrees from the current view to the point (wx, wy, wz): [turn right, look down]; negative is left and up.
+ModAngles(cam, wx, wy, wz) {
+    global RadPerDeg
+    dx := wx - cam["x"], dy := wy - cam["y"], dz := wz - cam["z"]
+    len := Sqrt(dx * dx + dy * dy + dz * dz)
+    if len < 0.05
+        return [0, 0]
+    yawT := Atan2Rad(-dx, dz) / RadPerDeg
+    pitT := ASin(Max(-1, Min(1, -dy / len))) / RadPerDeg
+    dyaw := Mod(yawT - cam["yaw"], 360)
+    if dyaw > 180
+        dyaw -= 360
+    else if dyaw < -180
+        dyaw += 360
+    return [dyaw, pitT - cam["pitch"]]
+}
+
+; Turns the view by degrees: the exact counts per degree come from ModCalibrate().
+ModTurnBy(dyaw, dpit, gain := 1.0) {
+    global CountsPerDeg
+    mx := Round(Max(-150, Min(150, dyaw)) * CountsPerDeg * gain)
+    my := Round(Max(-70, Min(70, dpit)) * CountsPerDeg * gain)
+    HumanMove(mx, my)
+}
+
+; Turns the view right by a known number of counts and reads by how many degrees it turned, then turns back.
+; Mouse sensitivity is the only thing that matters here, so this is exact and needs no picture.
+ModCalibrate() {
+    global CountsPerDeg
+    result := 0
+    for counts in [150, 300] {
+        c0 := BlocksCamera()
+        if !IsObject(c0)
+            return false
+        sent := 0
+        Loop 12 {
+            tgt := Round(counts * A_Index / 12)
+            MouseRel(tgt - sent, 0)
+            sent := tgt
+            Sleep 12
+        }
+        Sleep 260
+        c1 := BlocksCamera()
+        Loop 12 {
+            tgt := Round(counts * (12 - A_Index) / 12)
+            MouseRel(tgt - sent, 0)
+            sent := tgt
+            Sleep 12
+        }
+        Sleep 200
+        if !IsObject(c1)
+            return false
+        d := Mod(c1["yaw"] - c0["yaw"], 360)
+        if d > 180
+            d -= 360
+        else if d < -180
+            d += 360
+        if d < 0.5
+            return false
+        result := counts / d
+    }
+    CountsPerDeg := result
+    return true
+}
+
+; ---------------------------------------------------------------- the loop
+
+ModLoop() {
+    global running, searchFails, nextBreakAt, stale
+    stale := 0
+    while running {
+        if !WinActive(WinMatch) {
+            Stop("Minecraft lost focus")
+            return
+        }
+        if MaxRunMin > 0 && A_TickCount - startTick > MaxRunMin * 60000 {
+            Stop("MaxRunMin reached")
+            return
+        }
+        if nextBreakAt && A_TickCount > nextBreakAt {
+            TakeBreak()
+            nextBreakAt := A_TickCount + Random(BreakEveryMin[1], BreakEveryMin[2]) * 60000
+            continue
+        }
+        if !IsObject(BlocksCamera()) || !BlocksUpdate() {
+            SetState("WAITING FOR MOD")
+            stale++
+            if stale > 60 {
+                Stop("no data from the BlockProbe mod (is it in the mods folder, and are you in a world?)")
+                return
+            }
+            Sleep 200
+            continue
+        }
+        stale := 0
+        cb := ModBlock()
+        if IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] {
+            searchFails := 0
+            ModMine(cb)
+            continue
+        }
+        row := ModTarget()
+        if !IsObject(row) {
+            ModExplore()
+            continue
+        }
+        searchFails := 0
+        ModAim(row)
+    }
+    ReleaseAll()
+}
+
+; The nearest mineable block with a free face toward you (green on the overlay); random between the two nearest.
+ModTarget() {
+    pool := []
+    for row in BlocksList {
+        if row[1] = "G" && !BlockIsBad(row) {
+            pool.Push(row)
+            if pool.Length >= 2
+                break
+        }
+    }
+    return pool.Length ? pool[Random(1, pool.Length)] : ""
+}
+
+; Turns the view until the crosshair is on the middle of the block's free face (angles from the mod, one smooth
+; move and a small correction), then checks what the crosshair is really on.
+ModAim(row) {
+    global CountsPerDeg
+    SetState("AIMING")
+    Loop 5 {
+        if !Ready()
+            return
+        cb := ModBlock()
+        if IsObject(cb) && IsWantedId(cb["id"]) {
+            ModArrived(row)
+            return
+        }
+        cam := BlocksCamera()
+        if !IsObject(cam)
+            return
+        a := ModAngles(cam, row[7], row[8], row[9])
+        ; closer than a degree or so is on the face; the face is much bigger than that
+        if Abs(a[1]) <= 0.8 && Abs(a[2]) <= 0.8 {
+            ModArrived(row)
+            return
+        }
+        ModTurnBy(a[1] + Random(-30, 30) / 100, a[2] + Random(-30, 30) / 100, Random(92, 100) / 100)
+        Sleep Random(90, 130)
+    }
+    ModArrived(row)
+}
+
+; The crosshair should be on a mineable block now. Out of reach: walk toward it. On something else (a block in the
+; way): leave this one alone for a while.
+ModArrived(row) {
+    global badBlocks
+    Sleep 30
+    cb := ModBlock()
+    if IsObject(cb) && IsWantedId(cb["id"]) {
+        if cb["inreach"] || Approach()
+            return true
+    }
+    badBlocks[row[2] "," row[3] "," row[4]] := A_TickCount
+    return false
+}
+
+; Holds the mining click until the crosshair block changes: the block turns into bedrock, or something else is
+; under the crosshair. The click stays held the whole time so the break progress is not reset.
+ModMine(cb) {
+    global mined, stuckCount, badBlocks
+    x := cb["x"], y := cb["y"], z := cb["z"]
+    key := x "," y "," z
+    SetState("MINING  " StrReplace(cb["id"], "_", " ") "  |  " mined)
+    PressMine()
+    t0 := A_TickCount
+    lastNudge := t0
+    while Ready() {
+        Sleep Random(10, 20)
+        m := ModRead()
+        if !IsObject(m)
+            continue
+        done := m["state"] != "block"
+        if !done {
+            b := ModBlock()
+            done := !IsObject(b) || b["id"] = "bedrock" || b["x"] != x || b["y"] != y || b["z"] != z
+            if !done && !b["inreach"] && A_TickCount - lastNudge > 1500 {
+                NudgeForward()
+                lastNudge := A_TickCount
+            }
+        }
+        if done {
+            ReleaseMine()
+            mined++
+            stuckCount := 0
+            SetState("MINING  " mined " blocks")
+            Sleep Random(ReactionMs[1], ReactionMs[2])
+            return
+        }
+        if A_TickCount - t0 > MineTimeoutMs {
+            ReleaseMine()
+            badBlocks[key] := A_TickCount
+            stuckCount++
+            WalkForward(Random(ForwardTapMs[1], ForwardTapMs[2]))
+            return
+        }
+    }
+    ReleaseMine()
+}
+
+; No mineable block with a free face in the scan. A covered one: face it and walk toward it. Nothing at all: look
+; around, and after a few tries walk forward.
+ModExplore() {
+    global badBlocks
+    cam := BlocksCamera()
+    if IsObject(cam) {
+        for row in BlocksList {
+            if row[1] = "Y" && !BlockIsBad(row) {
+                badBlocks[row[2] "," row[3] "," row[4]] := A_TickCount
+                SetState("WALKING")
+                a := ModAngles(cam, row[2] + 0.5, row[3] + 0.5, row[4] + 0.5)
+                ModTurnBy(a[1], a[2] * 0.5)
+                Sleep Random(60, 110)
+                WalkForward(Random(ForwardTapMs[1], ForwardTapMs[2]))
+                return
+            }
+        }
+    }
+    SearchTurn()
+}

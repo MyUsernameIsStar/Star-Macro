@@ -25,7 +25,7 @@ ModRead() {
 }
 
 ; The block under the crosshair, even beyond reach: Map("id", "light_blue_wool", "dist", 7.3, "reach", 4.5,
-; "inreach", false), or "" when there is no fresh data or the crosshair is not on a block.
+; "inreach", false, plus "x", "y", "z"), or "" when there is no fresh data or the crosshair is not on a block.
 ModBlock() {
     m := ModRead()
     if !IsObject(m) || !m.Has("state") || m["state"] != "block"
@@ -35,5 +35,8 @@ ModBlock() {
     id := m["id"]
     if SubStr(id, 1, 10) = "minecraft:"
         id := SubStr(id, 11)
-    return Map("id", id, "dist", Number(m["dist"]), "reach", Number(m["reach"]), "inreach", Number(m["dist"]) <= Number(m["reach"]))
+    if !m.Has("x") || !m.Has("y") || !m.Has("z") || !IsInteger(m["x"]) || !IsInteger(m["y"]) || !IsInteger(m["z"])
+        return ""
+    return Map("id", id, "x", Integer(m["x"]), "y", Integer(m["y"]), "z", Integer(m["z"])
+        , "dist", Number(m["dist"]), "reach", Number(m["reach"]), "inreach", Number(m["dist"]) <= Number(m["reach"]))
 }
