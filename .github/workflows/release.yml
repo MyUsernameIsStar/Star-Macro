@@ -1,0 +1,58 @@
+# Pushing a tag like v1.0.1 builds WrenchMacros.exe on a Windows machine and publishes it,
+# together with version.txt, as a GitHub release. The tag must match AppVersion in WrenchLauncher.ahk.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match AppVersion
+        shell: pwsh
+        run: |
+          $src = Get-Content -Raw -Path WrenchLauncher.ahk
+          if ($src -notmatch '(?m)^AppVersion\s*:=\s*"([^"]+)"') { throw "AppVersion not found in WrenchLauncher.ahk" }
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          if ($Matches[1] -ne $tag) { throw "Tag $tag does not match AppVersion $($Matches[1]). Fix one of them and tag again." }
+
+      - name: Get AutoHotkey v2 and Ahk2Exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "ahk"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Invoke-WebRequest "https://www.autohotkey.com/download/ahk-v2.zip" -OutFile "$dir\ahk.zip"
+          Expand-Archive "$dir\ahk.zip" -DestinationPath $dir
+          $rel = Invoke-RestMethod "https://api.github.com/repos/AutoHotkey/Ahk2Exe/releases/latest" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
+          if (-not $asset) { throw "No zip asset found on the latest Ahk2Exe release" }
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$dir\ahk2exe.zip"
+          Expand-Archive "$dir\ahk2exe.zip" -DestinationPath "$dir\Compiler"
+          $ahk = Get-ChildItem $dir -Filter AutoHotkey64.exe -Recurse | Select-Object -First 1
+          $cmp = Get-ChildItem "$dir\Compiler" -Filter Ahk2Exe.exe -Recurse | Select-Object -First 1
+          if (-not $ahk) { throw "AutoHotkey64.exe not found after unpacking" }
+          if (-not $cmp) { throw "Ahk2Exe.exe not found after unpacking" }
+          "AHKEXE=$($ahk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "COMPILER=$($cmp.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build
+        shell: cmd
+        run: build.bat
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create $env:TAG WrenchMacros.exe version.txt --title $env:TAG --notes "Wrench Macros $env:TAG"
