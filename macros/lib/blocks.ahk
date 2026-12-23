@@ -1,3 +1,4 @@
+; (The overlay itself is drawn by the mod in the game now; the BoCreate/BoDraw window code further down is no longer used.)
 ; Uses the block scan that the BlockProbe mod writes (mc_blocks.txt) plus the camera from mc_state.txt:
 ;   - BlocksWriteWanted() tells the mod which block names are mineable (mc_wanted.txt)
 ;   - BoToggle() tints the visible faces of the blocks like an ESP box: translucent green with a soft glow = mineable,
@@ -14,7 +15,10 @@ BlocksReadTick := 0
 BlockBadMs := 20000     ; how long a block that turned out not to be reachable is left alone
 RadPerDeg := 0.017453292519943295
 
-boOn := false
+boOn := true
+OverlayFile := A_AppData "\WrenchMacros\mc_overlay.txt"
+OvLast := ""
+OvWantedSent := false
 boGui := 0
 boDc := 0
 boMem := 0
@@ -211,15 +215,42 @@ ModTurnToNearest() {
 BoToggle() {
     global boOn
     boOn := !boOn
-    if boOn {
-        BlocksWriteWanted(BlockOn)
-        BoCreate()
-        SetTimer BoDraw, 40
-    } else {
-        SetTimer BoDraw, 0
-        BoDestroy()
-    }
+    BlocksWriteWanted(BlockOn)
+    ModOverlaySync()
     Note "block overlay " (boOn ? "ON" : "OFF") (IsObject(ModRead()) ? "" : " (BlockProbe mod not found yet)")
+}
+
+; The overlay is drawn by the BlockProbe mod inside the game. This tells it whether to draw (on=) and where the line
+; goes (next=x,y,z, empty for no line) through mc_overlay.txt. Written only when the text changes. While the macro is
+; not running the line points at the block it would pick next.
+ModOverlaySync() {
+    global boOn, running, ModNextKey, OverlayFile, OvLast, OvWantedSent
+    if !OvWantedSent {
+        OvWantedSent := true
+        try BlocksWriteWanted(BlockOn)
+    }
+    key := ""
+    if boOn {
+        if running {
+            key := ModNextKey
+        } else {
+            try {
+                row := ModTarget("", false)
+                if IsObject(row)
+                    key := ModRowKey(row)
+            }
+        }
+    }
+    txt := "on=" (boOn ? 1 : 0) "`
+next=" key "`n"
+    if txt = OvLast
+        return
+    OvLast := txt
+    try {
+        f := FileOpen(OverlayFile, "w", "UTF-8-RAW")
+        f.Write(txt)
+        f.Close()
+    }
 }
 
 BoCreate() {
@@ -392,3 +423,4 @@ BoBlock(cam, row) {
         }
     }
 }
+SetTimer ModOverlaySync, 120

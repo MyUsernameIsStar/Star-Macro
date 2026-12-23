@@ -3,12 +3,16 @@ package dev.wrench.blockprobe;
 import com.mojang.logging.LogUtils;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
+import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.gizmos.GizmoStyle;
+import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -39,6 +43,11 @@ import java.util.Set;
  *       free faces: bit 0 is -x, 1 is +x, 2 is -y, 3 is +y, 4 is -z, 5 is +z.</li>
  * </ul>
  * What counts as mineable is read from mc_wanted.txt (one block name per line, written by the macro).
+ *
+ * It also draws the overlay in the game itself (vanilla gizmos, drawn in LevelRenderEvents.BEFORE_GIZMOS): mineable
+ * blocks get a translucent green fill, bedrock a red one, both with a blue outline, plus a green line from the
+ * crosshair to the block the macro goes to next. The macro controls it through mc_overlay.txt: "on=1" or "on=0", and
+ * "next=x,y,z" (or "next=" for none). Without that file the overlay is on and has no line. Drawing only reads data.
  */
 public final class BlockProbe implements ClientModInitializer {
     private static final Logger LOG = LogUtils.getLogger();
@@ -60,6 +69,7 @@ public final class BlockProbe implements ClientModInitializer {
     private Path blocksFile;
     private Path blocksTmp;
     private Path wantedFile;
+    private Path overlayFile;
 
     private String lastBody = "";
     private long lastWrite = 0;
@@ -69,6 +79,20 @@ public final class BlockProbe implements ClientModInitializer {
     private final Set<String> wanted = new HashSet<>();
     private long wantedStamp = Long.MIN_VALUE;
     private final IdentityHashMap<Block, String> names = new IdentityHashMap<>();
+
+    // Overlay state. rows is replaced as a whole by the tick thread, which is also the render thread in the client.
+    private static final int COLOR_GREEN_FILL = 0x5500E060;
+    private static final int COLOR_RED_FILL = 0x55FF3030;
+    private static final int COLOR_EDGE = 0xFF285AFF;
+    private static final int COLOR_LINE = 0xFF00E060;
+    private static final float EDGE_WIDTH = 2.0F;
+    private static final float LINE_WIDTH = 3.0F;
+    private static final int MAX_DRAWN_ROWS = 220;
+    private volatile List<Row> drawRows = List.of();
+    private volatile boolean overlayOn = true;
+    private volatile BlockPos nextTarget = null;
+    private long overlayStamp = Long.MIN_VALUE;
+    private boolean drawFailedOnce = false;
 
     @Override
     public void onInitializeClient() {
@@ -81,6 +105,7 @@ public final class BlockProbe implements ClientModInitializer {
         blocksFile = dir.resolve("mc_blocks.txt");
         blocksTmp = dir.resolve("mc_blocks.tmp");
         wantedFile = dir.resolve("mc_wanted.txt");
+        overlayFile = dir.resolve("mc_overlay.txt");
         try {
             Files.createDirectories(dir);
         } catch (IOException e) {
@@ -88,11 +113,13 @@ public final class BlockProbe implements ClientModInitializer {
             return;
         }
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        LevelRenderEvents.BEFORE_GIZMOS.register(this::drawOverlay);
         LOG.info("BlockProbe writes to {}", dir);
     }
 
     private void tick(Minecraft mc) {
         long now = System.currentTimeMillis();
+        reloadOverlay();
         String body = describe(mc);
         if (!body.equals(lastBody) || now - lastWrite >= HEARTBEAT_MS) {
             lastBody = body;
@@ -139,6 +166,13 @@ public final class BlockProbe implements ClientModInitializer {
         }
         reloadWanted();
         List<Row> rows = scan(level, player);
+        List<Row> shown = new ArrayList<>();
+        for (Row r : rows) {
+            if ((r.kind() == 'G' || r.kind() == 'R') && shown.size() < MAX_DRAWN_ROWS) {
+                shown.add(r);
+            }
+        }
+        drawRows = shown;
         StringBuilder sb = new StringBuilder(rows.size() * 40 + 64);
         sb.append("v=1;t=").append(now).append(";n=").append(rows.size()).append('\n');
         for (Row r : rows) {
@@ -224,6 +258,74 @@ public final class BlockProbe implements ClientModInitializer {
         out.addAll(redRows.subList(0, Math.min(redRows.size(), MAX_RED_ROWS)));
         out.sort(byDist);
         return out;
+    }
+
+    // ---------------------------------------------------------------- overlay
+
+    private void drawOverlay(LevelRenderContext context) {
+        if (!overlayOn) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || mc.level == null) {
+            return;
+        }
+        try {
+            GizmoStyle green = GizmoStyle.strokeAndFill(COLOR_EDGE, EDGE_WIDTH, COLOR_GREEN_FILL);
+            GizmoStyle red = GizmoStyle.strokeAndFill(COLOR_EDGE, EDGE_WIDTH, COLOR_RED_FILL);
+            for (Row r : drawRows) {
+                Gizmos.cuboid(new BlockPos(r.x(), r.y(), r.z()), r.kind() == 'G' ? green : red);
+            }
+            BlockPos next = nextTarget;
+            if (next != null) {
+                Vec3 eye = player.getEyePosition();
+                Vec3 look = player.getLookAngle();
+                Vec3 from = eye.add(look.scale(1.2)).add(0.0, -0.12, 0.0);
+                Vec3 to = new Vec3(next.getX() + 0.5, next.getY() + 0.5, next.getZ() + 0.5);
+                Gizmos.line(from, to, COLOR_LINE, LINE_WIDTH).setAlwaysOnTop();
+            }
+        } catch (RuntimeException e) {
+            if (!drawFailedOnce) {
+                drawFailedOnce = true;
+                LOG.warn("BlockProbe overlay could not draw: {}", e.toString());
+            }
+        }
+    }
+
+    /** Re-reads mc_overlay.txt when its modification time changed. A missing file means: on, no line. */
+    private void reloadOverlay() {
+        try {
+            long stamp = Files.getLastModifiedTime(overlayFile).toMillis();
+            if (stamp == overlayStamp) {
+                return;
+            }
+            boolean on = true;
+            BlockPos next = null;
+            for (String line : Files.readAllLines(overlayFile, StandardCharsets.UTF_8)) {
+                String s = line.trim();
+                if (s.startsWith("on=")) {
+                    on = !s.substring(3).trim().equals("0");
+                } else if (s.startsWith("next=")) {
+                    String[] parts = s.substring(5).trim().split(",");
+                    if (parts.length == 3) {
+                        try {
+                            next = new BlockPos(Integer.parseInt(parts[0].trim()),
+                                    Integer.parseInt(parts[1].trim()), Integer.parseInt(parts[2].trim()));
+                        } catch (NumberFormatException ignored) {
+                            next = null;
+                        }
+                    }
+                }
+            }
+            overlayOn = on;
+            nextTarget = next;
+            overlayStamp = stamp;
+        } catch (IOException e) {
+            overlayOn = true;
+            nextTarget = null;
+            overlayStamp = Long.MIN_VALUE;
+        }
     }
 
     /** 0 is -x, 1 is +x, 2 is -y, 3 is +y, 4 is -z, 5 is +z. */
