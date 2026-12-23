@@ -1,6 +1,7 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 ; @name: Hypixel Fishing
+; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Spots the red !!! bite mark by its shape anywhere on screen, reels in with one right click and recasts about half a second later.
 ; @version: v0.4

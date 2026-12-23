@@ -23,7 +23,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.2"
+AppVersion    := "1.0.3"
 UpdateBaseUrl := "https://github.com/MyUsernameIsStar/Star-Macro/releases/latest/download"
 ; ---------------------------------------------------------------------------------------------
 
@@ -45,6 +45,7 @@ MacroDir := A_ScriptDir "\macros"
 UiDir := A_ScriptDir "\ui"
 updateBtn := ""
 artMode := false
+pages := Map()
 updW := 0
 updH := 0
 if A_IsCompiled {
@@ -162,11 +163,11 @@ BuildWindow() {
 }
 
 BuildArtWindow() {
-    global mainGui, macros, updateBtn, artMode, updW, updH, UiDir
+    global mainGui, macros, updateBtn, artMode, updW, updH, UiDir, pages
     lay := UiDir "\layout.ini"
     winW := Integer(IniRead(lay, "window", "w"))
     winH := Integer(IniRead(lay, "window", "h"))
-    count := Integer(IniRead(lay, "window", "count", "0"))
+    games := Integer(IniRead(lay, "window", "games", "0"))
     artMode := true
 
     mainGui := Gui("-MaximizeBox", "Wrench Macros")
@@ -174,20 +175,31 @@ BuildArtWindow() {
     mainGui.MarginX := 0
     mainGui.MarginY := 0
     mainGui.OnEvent("Close", (*) => ExitApp())
-    mainGui.AddPicture("x0 y0 w" winW " h" winH, UiDir "\ui.png")
 
     byFile := Map()
     for m in macros
         byFile[m["file"]] := m
-    Loop count {
-        sec := "macro" A_Index
-        file := IniRead(lay, sec, "file", "")
-        if !byFile.Has(file)
-            continue
-        m := byFile[file]
-        m["pics"] := []
-        AddStatePic(m, lay, sec, "btn", "btn_open_" A_Index ".png", "btn_close_" A_Index ".png", true)
-        AddStatePic(m, lay, sec, "pill", "pill_ready_" A_Index ".png", "pill_loaded_" A_Index ".png", false)
+
+    ; The home page shows one card per game. Each game has its own page with its macros.
+    pages["home"] := [mainGui.AddPicture("x0 y0 w" winW " h" winH, UiDir "\" IniRead(lay, "home", "bg"))]
+    Loop games {
+        sec := "game" A_Index
+        name := IniRead(lay, sec, "name")
+        count := Integer(IniRead(lay, sec, "count", "0"))
+        AddNavPic(pages["home"], lay, sec, "card", IniRead(lay, sec, "card_img"), name)
+        pages[name] := [mainGui.AddPicture("x0 y0 w" winW " h" winH, UiDir "\" IniRead(lay, sec, "bg"))]
+        AddNavPic(pages[name], lay, sec, "back", "back.png", "home")
+        Loop count {
+            msec := sec "_m" A_Index
+            file := IniRead(lay, msec, "file", "")
+            if !byFile.Has(file)
+                continue
+            m := byFile[file]
+            if !m.Has("pics")
+                m["pics"] := []
+            AddStatePic(m, pages[name], lay, msec, "btn", "btn_off", "btn_on", true)
+            AddStatePic(m, pages[name], lay, msec, "pill", "pill_off", "pill_on", false)
+        }
     }
 
     parts := StrSplit(IniRead(lay, "update", "rect"), ",")
@@ -196,21 +208,46 @@ BuildArtWindow() {
     updateBtn := mainGui.AddPicture("x" parts[1] " y" parts[2] " w" updW " h" updH, UiDir "\upd_idle.png")
     updateBtn.OnEvent("Click", (*) => DoUpdate())
 
+    ShowPage("home")
     mainGui.Show("w" winW " h" winH)
     StyleTitleBar(mainGui, 0x0F0A0A)
 }
 
-; One clickable (or plain) picture that swaps between two images when the macro starts or stops.
-AddStatePic(m, lay, sec, key, offFile, onFile, clickable) {
+; Shows one page and hides the others.
+ShowPage(name) {
+    global pages
+    for pageName, ctrls in pages {
+        for c in ctrls
+            c.Visible := (pageName = name)
+    }
+}
+
+; A picture that opens another page when clicked (a game card, or the Back button).
+AddNavPic(arr, lay, sec, key, imgFile, target) {
     global mainGui, UiDir
     rect := IniRead(lay, sec, key, "")
     if rect = ""
         return
     p := StrSplit(rect, ",")
-    ctl := mainGui.AddPicture("x" p[1] " y" p[2] " w" p[3] " h" p[4], UiDir "\" offFile)
+    ctl := mainGui.AddPicture("x" p[1] " y" p[2] " w" p[3] " h" p[4], UiDir "\" imgFile)
+    ctl.OnEvent("Click", (*) => ShowPage(target))
+    arr.Push(ctl)
+}
+
+; One picture of a macro (its button or its badge) that swaps between two images when the macro starts or stops.
+AddStatePic(m, arr, lay, sec, key, offKey, onKey, clickable) {
+    global mainGui, UiDir
+    rect := IniRead(lay, sec, key, "")
+    if rect = ""
+        return
+    p := StrSplit(rect, ",")
+    offFile := UiDir "\" IniRead(lay, sec, offKey)
+    onFile := UiDir "\" IniRead(lay, sec, onKey)
+    ctl := mainGui.AddPicture("x" p[1] " y" p[2] " w" p[3] " h" p[4], offFile)
     if clickable
         ctl.OnEvent("Click", (*) => Toggle(m))
-    m["pics"].Push(Map("ctl", ctl, "off", UiDir "\" offFile, "on", UiDir "\" onFile, "w", Integer(p[3]), "h", Integer(p[4])))
+    arr.Push(ctl)
+    m["pics"].Push(Map("ctl", ctl, "off", offFile, "on", onFile, "w", Integer(p[3]), "h", Integer(p[4])))
 }
 
 ; Dark title bar with a purple border; Windows 11 only, harmless where unsupported.

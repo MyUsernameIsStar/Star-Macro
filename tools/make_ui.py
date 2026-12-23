@@ -55,7 +55,7 @@ def read_macros():
     macros = []
     for path in sorted(MACRO_DIR.glob("*.ahk")):
         m = {"file": path.name, "name": path.stem, "category": "Macro", "desc": "", "version": "",
-             "color": "5B1FBF", "icon": "", "order": "100", "focus": "0.5", "image": None, "logo": None}
+             "color": "5B1FBF", "icon": "", "order": "100", "focus": "0.5", "game": "", "image": None, "logo": None}
         logo = MACRO_DIR / f"{path.stem}.logo.png"
         if logo.exists():
             m["logo"] = logo
@@ -67,8 +67,10 @@ def read_macros():
         lines = path.read_text(encoding="utf-8-sig").splitlines()[:25]
         for line in lines:
             hit = re.match(r"(?i)^;\s*@(\w+)\s*:\s*(.+?)\s*$", line)
-            if hit and hit.group(1).lower() in ("name", "category", "desc", "version", "color", "icon", "order", "focus"):
+            if hit and hit.group(1).lower() in ("name", "category", "desc", "version", "color", "icon", "order", "focus", "game"):
                 m[hit.group(1).lower()] = hit.group(2)
+        if not m["game"]:
+            m["game"] = m["category"].split()[0] if m["category"].split() else "Other"
         if not re.fullmatch(r"(?i)[0-9a-f]{6}", m["color"]):
             m["color"] = "5B1FBF"
         m["order"] = int(m["order"]) if m["order"].lstrip("-").isdigit() else 100
@@ -334,101 +336,194 @@ def state_picture(base, box, drawer, path):
 
 # ---- the window -------------------------------------------------------------------------------
 
-def build():
-    macros = read_macros()
-    if not macros:
-        sys.exit("No macros found in " + str(MACRO_DIR))
-    version = read_app_version()
-    n = len(macros)
-    card_w = CARD_W
-    cols = min(n, MAX_COLS)
-    WIN_W = max(MIN_WIN_W, PAD * 2 + cols * card_w + (cols - 1) * GAP)
-    rows = (n + cols - 1) // cols
-    win_h = CARDS_Y + rows * CARD_H + (rows - 1) * GAP + 28 + FOOT_H
+def draw_arrow(img, box):
+    """Round 'go' button on a game card."""
+    x, y, w, h = box
+    cx, cy, r = (x + w / 2) * K, (y + h / 2) * K, w / 2 * K
+    mask = Image.new("L", (w * K, h * K), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, w * K - 1, h * K - 1], fill=255)
+    ys = np.linspace(0, 1, h * K, dtype=np.float32)[:, None, None]
+    arr = np.array((214, 84, 255), np.float32) * (1 - ys) + np.array((140, 10, 222), np.float32) * ys
+    img.paste(Image.fromarray(np.repeat(arr, w * K, axis=1).astype(np.uint8), "RGB"), (x * K, y * K), mask)
+    t = r * 0.34
+    draw_of(img).line([(cx - t * 0.5, cy - t), (cx + t * 0.6, cy), (cx - t * 0.5, cy + t)],
+                      fill=WHITE + (255,), width=int(2.6 * K), joint="curve")
 
-    OUT.mkdir(exist_ok=True)
-    img = new_canvas(WIN_W, win_h, BG)
 
-    # workshop pegboard: faint dots, with soft purple light from the top and the bottom left
-    glow(img, WIN_W * 0.78, -60, 520, (130, 30, 220), 0.34)
+def draw_back(img, box):
+    x, y, w, h = box
+    rrect(img, box, h / 2, fill=(27, 20, 40, 255), outline=(96, 50, 142, 255), width=1.2)
+    cx, cy, t = (x + 18) * K, (y + h / 2) * K, 4.5 * K
+    draw_of(img).line([(cx + t * 0.5, cy - t), (cx - t * 0.6, cy), (cx + t * 0.5, cy + t)],
+                      fill=(214, 190, 240, 255), width=int(2.2 * K), joint="curve")
+    text(img, x + 32, y + h / 2 + 0.5, "All games", "SemiBold", 13, (214, 190, 240))
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "x"
+
+
+def page_size(count):
+    cols = min(max(count, 1), MAX_COLS)
+    w = max(MIN_WIN_W, PAD * 2 + cols * CARD_W + (cols - 1) * GAP)
+    rows = (count + cols - 1) // cols
+    h = CARDS_Y + rows * CARD_H + (rows - 1) * GAP + 28 + FOOT_H
+    return w, h
+
+
+def chrome(win_w, win_h, footer_left, version):
+    """Background, top bar and footer shared by every page. Returns the canvas and the update button box."""
+    img = new_canvas(win_w, win_h, BG)
+    glow(img, win_w * 0.78, -60, 520, (130, 30, 220), 0.34)
     glow(img, 160, win_h + 40, 420, (90, 20, 170), 0.20)
-    glow(img, WIN_W * 0.3, 120, 300, PURPLE, 0.06)
+    glow(img, win_w * 0.3, 120, 300, PURPLE, 0.06)
     dots = Image.new("RGBA", img.size, (0, 0, 0, 0))
     dd = ImageDraw.Draw(dots)
     rr = 1.3 * K
     for gy in range(TOPBAR_H + 14, win_h, 26):
-        for gx in range(PAD // 2, WIN_W, 26):
+        for gx in range(PAD // 2, win_w, 26):
             dd.ellipse([gx * K - rr, gy * K - rr, gx * K + rr, gy * K + rr], fill=(200, 150, 255, 22))
     img = Image.alpha_composite(img, dots)
 
-    # top bar
-    rrect(img, (0, 0, WIN_W, TOPBAR_H), 0, fill=PANEL + (225,))
-    draw_of(img).line([(0, TOPBAR_H * K), (WIN_W * K, TOPBAR_H * K)], fill=(34, 28, 50, 255), width=K)
+    rrect(img, (0, 0, win_w, TOPBAR_H), 0, fill=PANEL + (225,))
+    draw_of(img).line([(0, TOPBAR_H * K), (win_w * K, TOPBAR_H * K)], fill=(34, 28, 50, 255), width=K)
     ys = np.linspace(0, 1, 36 * K, dtype=np.float32)[:, None, None]
     arr = np.array((214, 80, 255), np.float32) * (1 - ys) + np.array((120, 20, 210), np.float32) * ys
     paste_round(img, Image.fromarray(np.repeat(arr, 36 * K, axis=1).astype(np.uint8), "RGB"), PAD, 18, 11)
     text(img, PAD + 18, 36.5, "W", "ExtraBold", 19, WHITE, "mm")
     text(img, PAD + 50, 36, "WRENCH", "ExtraBold", 16, WHITE, spacing=3.2)
     text(img, PAD + 50 + text_width("WRENCH", "ExtraBold", 16) + 3.2 * 6 + 10, 36, "MACROS", "Medium", 16, PURPLE, spacing=3.2)
-    upd_box = (WIN_W - PAD - 176, 18, 176, 36)
+    upd_box = (win_w - PAD - 176, 18, 176, 36)
     draw_update(img, upd_box, False)
 
-    text(img, WIN_W / 2, 112, "Your bench", "Bold", 30, WHITE, "mm")
-    text(img, WIN_W / 2, 144, "Open a macro, then use the start and stop keys it shows on screen.", "Regular", 13, SUB, "mm")
-
-    # footer
     fy = win_h - FOOT_H
-    draw_of(img).line([(0, fy * K), (WIN_W * K, fy * K)], fill=(34, 28, 50, 255), width=K)
+    draw_of(img).line([(0, fy * K), (win_w * K, fy * K)], fill=(34, 28, 50, 255), width=K)
     d = draw_of(img)
     d.ellipse([(PAD + 4 - 4) * K, (fy + FOOT_H / 2 - 4) * K, (PAD + 4 + 4) * K, (fy + FOOT_H / 2 + 4) * K], fill=GREEN + (255,))
-    text(img, PAD + 18, fy + FOOT_H / 2, f"{n} macro" + ("" if n == 1 else "s") + " on the bench", "SemiBold", 12, WHITE)
-    text(img, WIN_W - PAD, fy + FOOT_H / 2, f"Launcher v{version}", "Regular", 12, SUB, "rm")
+    text(img, PAD + 18, fy + FOOT_H / 2, footer_left, "SemiBold", 12, WHITE)
+    text(img, win_w - PAD, fy + FOOT_H / 2, f"Launcher v{version}", "Regular", 12, SUB, "rm")
+    return img, upd_box
 
-    # poster cards: the art fills the whole card, the text sits on a dark fade at the bottom
-    layout = []
-    for i, m in enumerate(macros):
+
+def poster(img, x, y, tile_art):
+    """A tall card: shadow, art filling the whole card, dark fade at the bottom, thin outline."""
+    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle([x * K, (y + 8) * K, (x + CARD_W) * K, (y + CARD_H + 8) * K],
+                                             radius=22 * K, fill=(0, 0, 0, 120))
+    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(14 * K)))
+    tile = tile_art.resize((CARD_W * K, CARD_H * K)).convert("RGBA")
+    ramp = np.clip((np.linspace(0, 1, CARD_H * K) - 0.30) / 0.36, 0, 1) ** 1.1
+    fade = np.zeros((CARD_H * K, CARD_W * K, 4), dtype=np.uint8)
+    fade[..., 0], fade[..., 1], fade[..., 2] = 9, 8, 14
+    fade[..., 3] = (ramp[:, None] * 250).astype(np.uint8)
+    tile = Image.alpha_composite(tile, Image.fromarray(fade, "RGBA"))
+    paste_round(img, tile, x, y, 22)
+    rrect(img, (x, y, CARD_W, CARD_H), 22, outline=CARD_LINE + (255,), width=1.4)
+    return img
+
+
+def card_positions(count, win_w, top):
+    cols = min(count, MAX_COLS)
+    out = []
+    for i in range(count):
         col, row = i % cols, i // cols
-        in_row = min(cols, n - row * cols)
-        x = (WIN_W - (in_row * card_w + (in_row - 1) * GAP)) // 2 + col * (card_w + GAP)
-        y = CARDS_Y + row * (CARD_H + GAP)
-        shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        ImageDraw.Draw(shadow).rounded_rectangle([x * K, (y + 8) * K, (x + card_w) * K, (y + CARD_H + 8) * K], radius=22 * K, fill=(0, 0, 0, 120))
-        img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(14 * K)))
-        tile = art(m, card_w, CARD_H, focus=0.34).resize((card_w * K, CARD_H * K)).convert("RGBA")
-        ramp = np.clip((np.linspace(0, 1, CARD_H * K) - 0.30) / 0.36, 0, 1) ** 1.1
-        fade = np.zeros((CARD_H * K, card_w * K, 4), dtype=np.uint8)
-        fade[..., 0], fade[..., 1], fade[..., 2] = 9, 8, 14
-        fade[..., 3] = (ramp[:, None] * 250).astype(np.uint8)
-        tile = Image.alpha_composite(tile, Image.fromarray(fade, "RGBA"))
-        paste_round(img, tile, x, y, 22)
-        rrect(img, (x, y, card_w, CARD_H), 22, outline=CARD_LINE + (255,), width=1.4)
+        in_row = min(cols, count - row * cols)
+        x = (win_w - (in_row * CARD_W + (in_row - 1) * GAP)) // 2 + col * (CARD_W + GAP)
+        out.append((x, top + row * (CARD_H + GAP)))
+    return out
 
-        base = hexrgb(m["color"])
-        label_color = mix(base, WHITE, 0.55) if sum(base) < 600 else base
-        text(img, x + 18, y + CARD_H - 156, m["category"].upper(), "Bold", 10, label_color, spacing=1.3)
-        tsize = 21
-        while text_width(m["name"], "Bold", tsize) > card_w - 36 and tsize > 13:
+
+def label_color(hex_color):
+    base = hexrgb(hex_color)
+    return mix(base, WHITE, 0.55) if sum(base) < 600 else base
+
+
+def build():
+    macros = read_macros()
+    if not macros:
+        sys.exit("No macros found in " + str(MACRO_DIR))
+    version = read_app_version()
+    n = len(macros)
+
+    games = {}
+    for m in macros:
+        games.setdefault(m["game"], []).append(m)
+    game_list = sorted(games.items(), key=lambda kv: min(m["order"] for m in kv[1]))
+    ng = len(game_list)
+
+    sizes = [page_size(ng)] + [page_size(len(ms)) for _, ms in game_list]
+    win_w = max(w for w, _ in sizes)
+    win_h = max(h for _, h in sizes)
+    footer = f"{ng} game" + ("" if ng == 1 else "s") + f"  |  {n} macro" + ("" if n == 1 else "s")
+
+    OUT.mkdir(exist_ok=True)
+    ini = []
+
+    # ---- home page: one poster per game
+    img, upd_box = chrome(win_w, win_h, footer, version)
+    text(img, win_w / 2, 112, "Pick a game", "Bold", 30, WHITE, "mm")
+    text(img, win_w / 2, 144, "Your macros are sorted by game. Choose one to see its macros.", "Regular", 13, SUB, "mm")
+    game_cards = []
+    for (gname, ms), (x, y) in zip(game_list, card_positions(ng, win_w, CARDS_Y)):
+        lead = ms[0]
+        img = poster(img, x, y, art(lead, CARD_W, CARD_H, focus=0.34))
+        text(img, x + 18, y + CARD_H - 156, f"{len(ms)} MACRO" + ("" if len(ms) == 1 else "S"), "Bold", 10,
+             label_color(lead["color"]), spacing=1.3)
+        tsize = 27
+        while text_width(gname, "ExtraBold", tsize) > CARD_W - 36 and tsize > 14:
             tsize -= 1
-        text(img, x + 18, y + CARD_H - 132, m["name"], "Bold", tsize, WHITE)
-        for li, line in enumerate(wrap(m["desc"], "Regular", 12, card_w - 36, 3)):
-            text(img, x + 18, y + CARD_H - 106 + li * 16, line, "Regular", 12, (178, 176, 192))
-        text(img, x + 18, y + CARD_H - 38, m["version"], "SemiBold", 12, SUB)
-        layout.append({"file": m["file"], "btn": (x + card_w - 18 - 46, y + CARD_H - 18 - 46, 46, 46),
-                       "pill": (x + 16, y + 16, 82, 22)})
+        text(img, x + 18, y + CARD_H - 128, gname, "ExtraBold", tsize, WHITE)
+        names = "  /  ".join(m["name"] for m in ms)
+        for li, line in enumerate(wrap(names, "Regular", 12, CARD_W - 36, 3)):
+            text(img, x + 18, y + CARD_H - 100 + li * 16, line, "Regular", 12, (178, 176, 192))
+        draw_arrow(img, (x + CARD_W - 18 - 46, y + CARD_H - 18 - 46, 46, 46))
+        game_cards.append((gname, (x, y, CARD_W, CARD_H)))
+    to_out(img).save(OUT / "page_home.png")
+    for gname, box in game_cards:
+        state_picture(img, box, lambda c, b: None, OUT / f"game_{slug(gname)}.png")
 
-    # every changing spot is cut from the window as it is now, then the default state is drawn onto it
-    base_img = img.copy()
-    for i, item in enumerate(layout, 1):
-        state_picture(base_img, item["pill"], lambda c, b: draw_pill(c, b, False), OUT / f"pill_ready_{i}.png")
-        state_picture(base_img, item["pill"], lambda c, b: draw_pill(c, b, True), OUT / f"pill_loaded_{i}.png")
-        state_picture(base_img, item["btn"], lambda c, b: draw_play(c, b, True), OUT / f"btn_open_{i}.png")
-        state_picture(base_img, item["btn"], lambda c, b: draw_play(c, b, False), OUT / f"btn_close_{i}.png")
-        draw_pill(img, item["pill"], False)
-        draw_play(img, item["btn"], True)
-    state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, False), OUT / "upd_idle.png")
-    state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, True), OUT / "upd_new.png")
-    draw_update(img, upd_box, False)
-    to_out(img).save(OUT / "ui.png")
+    # ---- one page per game
+    back_box = (PAD, 95, 128, 34)
+    for gi, (gname, ms) in enumerate(game_list, 1):
+        img, _ = chrome(win_w, win_h, footer, version)
+        text(img, win_w / 2, 112, gname, "Bold", 30, WHITE, "mm")
+        text(img, win_w / 2, 144, f"{len(ms)} macro" + ("" if len(ms) == 1 else "s")
+             + "  |  open one, then use the keys it shows on screen", "Regular", 13, SUB, "mm")
+        layout = []
+        for m, (x, y) in zip(ms, card_positions(len(ms), win_w, CARDS_Y)):
+            img = poster(img, x, y, art(m, CARD_W, CARD_H, focus=0.34))
+            text(img, x + 18, y + CARD_H - 156, m["category"].upper(), "Bold", 10, label_color(m["color"]), spacing=1.3)
+            tsize = 21
+            while text_width(m["name"], "Bold", tsize) > CARD_W - 36 and tsize > 13:
+                tsize -= 1
+            text(img, x + 18, y + CARD_H - 132, m["name"], "Bold", tsize, WHITE)
+            for li, line in enumerate(wrap(m["desc"], "Regular", 12, CARD_W - 36, 3)):
+                text(img, x + 18, y + CARD_H - 106 + li * 16, line, "Regular", 12, (178, 176, 192))
+            text(img, x + 18, y + CARD_H - 38, m["version"], "SemiBold", 12, SUB)
+            layout.append((m, (x + CARD_W - 18 - 46, y + CARD_H - 18 - 46, 46, 46), (x + 16, y + 16, 82, 22)))
+
+        base_img = img.copy()
+        if gi == 1:
+            state_picture(base_img, back_box, lambda c, b: draw_back(c, b), OUT / "back.png")
+            state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, False), OUT / "upd_idle.png")
+            state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, True), OUT / "upd_new.png")
+        draw_back(img, back_box)
+
+        ini.append(f"[game{gi}]\nname={gname}\nbg=page_game_{slug(gname)}.png\ncard_img=game_{slug(gname)}.png\n"
+                   + "card=%d,%d,%d,%d\n" % game_cards[gi - 1][1] + "back=%d,%d,%d,%d\n" % back_box
+                   + f"count={len(ms)}\n\n")
+        for mi, (m, btn, pill) in enumerate(layout, 1):
+            stem = slug(Path(m["file"]).stem)
+            state_picture(base_img, pill, lambda c, b: draw_pill(c, b, False), OUT / f"pill_ready_{stem}.png")
+            state_picture(base_img, pill, lambda c, b: draw_pill(c, b, True), OUT / f"pill_loaded_{stem}.png")
+            state_picture(base_img, btn, lambda c, b: draw_play(c, b, True), OUT / f"btn_open_{stem}.png")
+            state_picture(base_img, btn, lambda c, b: draw_play(c, b, False), OUT / f"btn_close_{stem}.png")
+            draw_pill(img, pill, False)
+            draw_play(img, btn, True)
+            ini.append(f"[game{gi}_m{mi}]\nfile={m['file']}\n" + "btn=%d,%d,%d,%d\n" % btn + "pill=%d,%d,%d,%d\n" % pill
+                       + f"btn_off=btn_open_{stem}.png\nbtn_on=btn_close_{stem}.png\n"
+                       + f"pill_off=pill_ready_{stem}.png\npill_on=pill_loaded_{stem}.png\n\n")
+        to_out(img).save(OUT / f"page_game_{slug(gname)}.png")
 
     # exe icon
     icon = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
@@ -442,15 +537,10 @@ def build():
     ImageDraw.Draw(icon).text((512, 530), "W", font=f, fill=WHITE + (255,), anchor="mm")
     icon.save(OUT / "wrench.ico", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
 
-    # where things go, in 1x units
-    with open(OUT / "layout.ini", "w", encoding="ascii") as f:
-        f.write(f"[window]\nw={WIN_W}\nh={win_h}\ncount={n}\n\n")
-        f.write("[update]\nrect=%d,%d,%d,%d\n\n" % upd_box)
-        for i, item in enumerate(layout, 1):
-            f.write(f"[macro{i}]\nfile={item['file']}\n")
-            f.write("btn=%d,%d,%d,%d\n" % item["btn"])
-            f.write("pill=%d,%d,%d,%d\n\n" % item["pill"])
-    print(f"ui written to {OUT}: window {WIN_W}x{win_h}, {n} macros, launcher v{version}")
+    head = f"[window]\nw={win_w}\nh={win_h}\ngames={ng}\n\n[home]\nbg=page_home.png\n\n"
+    head += "[update]\nrect=%d,%d,%d,%d\n\n" % upd_box
+    (OUT / "layout.ini").write_text(head + "".join(ini), encoding="ascii")
+    print(f"ui written to {OUT}: window {win_w}x{win_h}, {ng} games, {n} macros, launcher v{version}")
 
 
 if __name__ == "__main__":
