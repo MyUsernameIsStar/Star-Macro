@@ -23,7 +23,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.6"
+AppVersion    := "1.0.7"
 ; Raise TosVersion when the warning text below changes: everybody then has to accept it again.
 TosVersion    := 1
 TosWaitSec    := 15
@@ -636,10 +636,7 @@ DoUpdate() {
         MsgBox "You already have the newest version (v" AppVersion ").", "Wrench Macros", 0x40
         return
     }
-    ask := "Version " ver " is available (you have " AppVersion ").`n`nInstall it now? Running macros will be closed and the launcher restarts."
-    if MsgBox(ask, "Wrench Macros", 0x24) != "Yes"
-        return
-
+    ; Pressing the update button is the confirmation: no extra question, it just updates.
     newExe := A_Temp "\WrenchMacros.update.exe"
     try {
         try FileDelete newExe
