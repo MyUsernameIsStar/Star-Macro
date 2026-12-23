@@ -3,6 +3,12 @@
 ; (mc_state.txt); this file turns that into aiming, mining and walking.
 ; Needs modlink.ahk and blocks.ahk, plus the macro's Ready(), PressMine(), ReleaseMine(), HumanMove(), MouseRel(),
 ; WalkForward(), SearchTurn(), TakeBreak(), Approach(), NudgeForward(), IsWantedId(), SetState(), Note().
+; How fast the view turns to the next block (milliseconds for one move) and how long it waits for the mod to report the
+; new view before checking. Lower numbers = faster, but a move below about 40 ms looks like a teleport.
+ModMoveBaseMs := 35
+ModMovePerCount := 0.10
+ModMoveMaxMs := 220
+ModSettleMs := [55, 80]
 ModReach := 5.0         ; blocks closer than this (eye to block, in blocks) count as within reach
 CountsPerDeg := 0       ; mouse counts for one degree of view turn, measured by ModCalibrate()
 
@@ -28,7 +34,11 @@ ModTurnBy(dyaw, dpit, gain := 1.0) {
     global CountsPerDeg
     mx := Round(Max(-150, Min(150, dyaw)) * CountsPerDeg * gain)
     my := Round(Max(-70, Min(70, dpit)) * CountsPerDeg * gain)
-    HumanMove(mx, my)
+    dist := Sqrt(mx * mx + my * my)
+    if dist < 1
+        return
+    ; one smooth move, no extra overshoot-and-correct (the check afterwards does the correcting)
+    MoveCurve(mx, my, Min(ModMoveMaxMs, (ModMoveBaseMs + dist * ModMovePerCount) * Random(90, 112) / 100))
 }
 
 ; Turns the view right by a known number of counts and reads by how many degrees it turned, then turns back.
@@ -168,8 +178,8 @@ ModAim(row) {
             ModArrived(row)
             return
         }
-        ModTurnBy(a[1] + Random(-30, 30) / 100, a[2] + Random(-30, 30) / 100, Random(92, 100) / 100)
-        Sleep Random(90, 130)
+        ModTurnBy(a[1] + Random(-30, 30) / 100, a[2] + Random(-30, 30) / 100, Random(96, 100) / 100)
+        Sleep Random(ModSettleMs[1], ModSettleMs[2])
     }
     ModArrived(row)
 }
@@ -178,7 +188,6 @@ ModAim(row) {
 ; way): leave this one alone for a while.
 ModArrived(row) {
     global badBlocks
-    Sleep 30
     cb := ModBlock()
     if IsObject(cb) && IsWantedId(cb["id"]) {
         if cb["inreach"] || Approach()
