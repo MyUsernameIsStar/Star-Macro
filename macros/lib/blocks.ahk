@@ -241,8 +241,7 @@ ModOverlaySync() {
             }
         }
     }
-    txt := "on=" (boOn ? 1 : 0) "`
-next=" key "`n"
+    txt := "on=" (boOn ? 1 : 0) "`n" "next=" key "`n"
     if txt = OvLast
         return
     OvLast := txt
