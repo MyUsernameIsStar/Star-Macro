@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.1
+; @version: v1.2
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -658,7 +658,7 @@ CenterHotFrac() {
     return bed >= BedrockMaxShare ? 0 : hot
 }
 
-; Finds the mineable 40x40 cell nearest to the crosshair that is at least minDist pixels away from it.
+; Finds the mineable 40x40 cell nearest to the crosshair (colored cells before gray ones) that is at least minDist pixels away from it.
 ; Picks at random among the three nearest so the choice is not always the same. Returns [x, y] or [].
 FindTarget(minDist) {
     global hotCells
@@ -675,14 +675,21 @@ FindTarget(minDist) {
             if !InExcluded(x, y, cell) {
                 hits := 0
                 bed := 0
+                gray := 0
                 yy := y
                 Loop CellSamples {
                     row := yy * gW * 4
                     xx := x
                     Loop CellSamples {
                         px := NumGet(gBits, row + xx * 4, "UInt")
-                        if IsHot(px)
+                        if IsHot(px) {
                             hits++
+                            r := (px >> 16) & 0xFF
+                            g := (px >> 8) & 0xFF
+                            b := px & 0xFF
+                            if Max(r, g, b) - Min(r, g, b) <= 12
+                                gray++
+                        }
                         if IsBed(px)
                             bed++
                         xx += ScanStep
@@ -693,8 +700,10 @@ FindTarget(minDist) {
                     mx := x + cell // 2
                     my := y + cell // 2
                     d := Sqrt((mx - cx) ** 2 + (my - cy) ** 2)
+                    ; Dark colorless cells look the same as the dark bedrock a mined block leaves behind, so
+                    ; colored cells are preferred: a gray cell is ranked as if it were 700 px further away.
                     if d >= minDist
-                        InsertNearest(best, [d, mx, my])
+                        InsertNearest(best, [d + (gray * 2 > hits ? 700 : 0), mx, my])
                 }
             }
             x += cell
