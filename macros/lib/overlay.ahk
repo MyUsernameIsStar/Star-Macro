@@ -138,6 +138,7 @@ Overlay_Build() {
         a["ctl"] := ov_card.AddText("x175 y" (y + 8) " w80 h26 Center +0x200 Background262244", Overlay_KeyLabel(a["key"]))
         a["ctl"].OnEvent("Click", Overlay_CaptureCb(a))
         y += 52
+    }
     ov_card.SetFont("s8 norm c8A84B0", "Segoe UI")
     more := ov_card.AddText("x20 y268 w248 h18 Background13121C", "Click a key to change it   |   More keys...")
     more.OnEvent("Click", (*) => Overlay_Settings())
