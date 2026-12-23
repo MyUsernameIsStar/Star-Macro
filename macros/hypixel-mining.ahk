@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v0.7
+; @version: v0.8
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -186,7 +186,7 @@ MainLoop() {
             Sleep 100
             continue
         }
-        if CenterHotFrac() >= CenterHotMin {
+        if CenterHotFrac() >= CenterHotMin && !ReadoutIsBedrock() {
             searchFails := 0
             MineCurrent()
             continue
@@ -221,7 +221,7 @@ MineCurrent() {
         if !GrabScreen()
             continue
         CenterStats(&hot, &bed)
-        if bed >= BedDoneMin {
+        if ReadoutIsBedrock() || bed >= BedDoneMin {
             bedHits++
             if bedHits >= 2 {
                 ReleaseMine()
@@ -557,6 +557,39 @@ CenterStats(&hot, &bed) {
     }
     hot := total ? hits / total : 0
     bed := total ? beds / total : 0
+}
+
+; Minecraft's "Targeted Block" readout names the block under the crosshair on its second line, in light gray
+; (0xE0E0E0). Reading the letters is not needed: the line is as long as the name, and "minecraft:bedrock" is 89 GUI
+; pixels wide while every block of the palette is longer (gray_wool 99, prismarine 100, light_blue_wool 123, ...).
+; The color check alone cannot tell dark bedrock from the dark blocks, this length check can. Measured on your video
+; (GUI scale 3): bedrock 267 px = 89, light_blue_wool 369 px = 123.
+ReadoutIsBedrock() {
+    s := Max(1, Round(gH / 360))
+    xmax := Min(gW - 1, Round(gW * 0.4))
+    minx := 999999
+    maxx := -1
+    n := 0
+    y := 11 * s
+    while y <= 20 * s - 1 {
+        row := y * gW * 4
+        x := 0
+        while x <= xmax {
+            if (NumGet(gBits, row + x * 4, "UInt") & 0xFCFCFC) = 0xE0E0E0 {
+                n++
+                if x < minx
+                    minx := x
+                if x > maxx
+                    maxx := x
+            }
+            x++
+        }
+        y++
+    }
+    if n < 30 * s
+        return false
+    w := (maxx - minx + 1) / s
+    return w >= 84 && w <= 94
 }
 
 ; Share of the crosshair box that is mineable (0 when it is mostly bedrock-gray).
