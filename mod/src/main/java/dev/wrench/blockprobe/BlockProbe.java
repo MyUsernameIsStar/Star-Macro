@@ -108,7 +108,7 @@ public final class BlockProbe implements ClientModInitializer {
     private String describe(Minecraft mc) {
         LocalPlayer player = mc.player;
         ClientLevel level = mc.level;
-        if (player == null || level == null || mc.screen != null) {
+        if (player == null || level == null) {
             return "state=idle";
         }
         Vec3 eye = player.getEyePosition();
@@ -133,7 +133,7 @@ public final class BlockProbe implements ClientModInitializer {
     private void scanAndWrite(Minecraft mc, long now) {
         LocalPlayer player = mc.player;
         ClientLevel level = mc.level;
-        if (player == null || level == null || mc.screen != null) {
+        if (player == null || level == null) {
             return;
         }
         reloadWanted();
