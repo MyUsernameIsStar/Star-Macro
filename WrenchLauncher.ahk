@@ -22,7 +22,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.0"
+AppVersion    := "1.0.1"
 UpdateBaseUrl := "https://github.com/MyUsernameIsStar/Star-Macro/releases/latest/download"
 ; ---------------------------------------------------------------------------------------------
 
