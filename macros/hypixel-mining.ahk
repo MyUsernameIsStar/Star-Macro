@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v0.5
+; @version: v0.6
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -707,7 +707,7 @@ SetupDebugReadout() {
     return true
 }
 
-; The selected state shows "Always" in red (about 0xFF5555). Counts reddish pixels around the button.
+; The selected state shows "Always" in red (0xFF5555 dimmed to 0xDF5050 by the screen). Counts reddish pixels around the button.
 AlwaysSelected(cx, cy, scale) {
     if !GrabScreen()
         return false
@@ -722,7 +722,7 @@ AlwaysSelected(cx, cy, scale) {
                 r := (v >> 16) & 0xFF
                 g := (v >> 8) & 0xFF
                 b := v & 0xFF
-                if r >= 0xE0 && g >= 0x38 && g <= 0x78 && b >= 0x38 && b <= 0x78
+                if r >= 0xC8 && r - g >= 0x70 && g >= 0x30 && g <= 0x90 && b >= 0x30 && b <= 0x90
                     n++
             }
             x++
