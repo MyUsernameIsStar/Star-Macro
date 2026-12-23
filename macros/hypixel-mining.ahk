@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v2.3
+; @version: v2.4
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -29,10 +29,10 @@ BaseBlocks := Map(
     "gray_wool", [0x2C2C2C, 0x2C342C, 0x343C34, 0x343434],
     "polished_diorite", [0xB4B4B4, 0xA4A4A4, 0xACACA4, 0xA4A49C, 0xACACAC, 0x9C9C9C, 0xBCBCBC, 0xB4B4AC, 0xBCBCB4, 0x9C9C94, 0x949C94, 0x949494, 0xC4C4C4, 0xCCCCC4, 0xD4CCCC, 0xBCB4B4, 0xCCCCCC, 0xC4BCBC, 0xC4C4BC]
 )
-; Right now the three prismarine types and polished_diorite are on. Turn a block type on or off by setting it to true or false. The two gray ones (gray_wool, cyan_terracotta) are
+; Right now the three prismarine types, light_blue_wool and polished_diorite are on. Turn a block type on or off by setting it to true or false. The two gray ones (gray_wool, cyan_terracotta) are
 ; almost the same color as plain stone and dark wood, so they can match things that cannot be mined.
 BlockOn := Map("cyan_terracotta", false, "dark_prismarine", true, "prismarine", true
-    , "prismarine_bricks", true, "light_blue_wool", false, "gray_wool", false, "polished_diorite", true)
+    , "prismarine_bricks", true, "light_blue_wool", true, "gray_wool", false, "polished_diorite", true)
 ColorTol := 11                  ; how far a pixel may be from a palette color (RGB distance); lower = stricter
 ; A mined block turns into bedrock, which cannot be mined. Bedrock and plain stone are recognized by their
 ; light, colorless gray: brightness between BedrockMin and BedrockMax, and the three color channels within

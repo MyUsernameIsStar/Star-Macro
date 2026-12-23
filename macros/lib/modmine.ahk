@@ -9,6 +9,10 @@ ModMoveBaseMs := 35
 ModMovePerCount := 0.10
 ModMoveMaxMs := 220
 ModSettleMs := [55, 80]
+; Small mouse swirls now and then while mining and after a turn, like a hand that never lies perfectly still: the mouse
+; goes around a little circle (radius in counts, so only a degree or two of view) and ends where it began.
+ModSwirlEveryMs := [600, 2000]
+ModSwirlRadius := [1.5, 3.5]
 ModReach := 5.0         ; blocks closer than this (eye to block, in blocks) count as within reach
 CountsPerDeg := 0       ; mouse counts for one degree of view turn, measured by ModCalibrate()
 
@@ -156,6 +160,29 @@ ModTarget() {
     return pick[2]
 }
 
+; One small loop of the mouse that ends exactly where it started, so the aim is not lost.
+ModSwirl() {
+    global running
+    rad := Random(Round(ModSwirlRadius[1] * 10), Round(ModSwirlRadius[2] * 10)) / 10
+    steps := Random(9, 15)
+    dir := Random(0, 1) ? 1 : -1
+    ph := Random(0, 628) / 100
+    px := 0, py := 0
+    Loop steps {
+        if !running
+            return
+        ; position on the circle relative to where it started: back at (0, 0) after the last step
+        a := ph + dir * 6.283185307179586 * A_Index / steps
+        nx := Round(rad * (Cos(a) - Cos(ph)))
+        ny := Round(rad * (Sin(a) - Sin(ph)) * Random(80, 110) / 100)
+        MouseRel(nx - px, ny - py)
+        px := nx, py := ny
+        Sleep Random(3, 7)
+    }
+    if px != 0 || py != 0
+        MouseRel(-px, -py)
+}
+
 ; Turns the view until the crosshair is on the middle of the block's free face (angles from the mod, one smooth
 ; move and a small correction), then checks what the crosshair is really on.
 ModAim(row) {
@@ -190,6 +217,8 @@ ModArrived(row) {
     global badBlocks
     cb := ModBlock()
     if IsObject(cb) && IsWantedId(cb["id"]) {
+        if Random(1, 100) <= 35
+            ModSwirl()
         if cb["inreach"] || Approach()
             return true
     }
@@ -207,6 +236,7 @@ ModMine(cb) {
     PressMine()
     t0 := A_TickCount
     lastNudge := t0
+    nextSwirl := t0 + Random(ModSwirlEveryMs[1], ModSwirlEveryMs[2])
     while Ready() {
         Sleep Random(10, 20)
         m := ModRead()
@@ -228,6 +258,10 @@ ModMine(cb) {
             SetState("MINING  " mined " blocks")
             Sleep Random(ReactionMs[1], ReactionMs[2])
             return
+        }
+        if A_TickCount >= nextSwirl {
+            ModSwirl()
+            nextSwirl := A_TickCount + Random(ModSwirlEveryMs[1], ModSwirlEveryMs[2])
         }
         if A_TickCount - t0 > MineTimeoutMs {
             ReleaseMine()
