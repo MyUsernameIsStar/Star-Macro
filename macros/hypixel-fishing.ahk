@@ -3,7 +3,7 @@
 ; @name: Hypixel Fishing
 ; @game: Minecraft
 ; @category: Minecraft macro
-; @desc: Spots the red !!! bite mark by its shape anywhere on screen, reels in with one right click and recasts about half a second later.
+; @desc: Spots the bite mark, reels in and recasts.
 ; @version: v0.4
 ; @color: 0E6F86
 ; @icon: !!!

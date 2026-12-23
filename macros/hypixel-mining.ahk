@@ -3,7 +3,7 @@
 ; @name: Mithril Mining
 ; @game: Minecraft
 ; @category: Minecraft macro
-; @desc: Finds Dwarven Mines blocks by color, aims with human-like mouse moves, mines and walks on.
+; @desc: Finds mithril, aims like a human and mines on.
 ; @version: v0.4
 ; @color: 8A5A14
 ; @icon: MINE

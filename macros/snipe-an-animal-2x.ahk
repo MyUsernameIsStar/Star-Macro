@@ -3,7 +3,7 @@
 ; @name: Snipe an Animal 2x
 ; @game: Roblox
 ; @category: Roblox macro
-; @desc: Finds the floating purple x2 bubble by its yellow hand icon and clicks it. The counter only goes up once the bubble is really gone.
+; @desc: Spots the x2 bubble and clicks it.
 ; @version: v0.3
 ; @color: 5B1FBF
 ; @icon: x2
