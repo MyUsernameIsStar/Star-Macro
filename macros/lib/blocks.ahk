@@ -1,13 +1,12 @@
 ; Uses the block scan that the BlockProbe mod writes (mc_blocks.txt) plus the camera from mc_state.txt:
 ;   - BlocksWriteWanted() tells the mod which block names are mineable (mc_wanted.txt)
-;   - BoToggle() draws a see-through overlay: green = mineable and a face points at you, amber = mineable but
-;     covered, red = other blocks with a free face toward you
+;   - BoToggle() tints the visible faces of the blocks: translucent green = mineable, translucent red = bedrock
 ;   - ModFindTarget() / ModTurnToNearest() let the macro aim at, or turn toward, the nearest mineable block
 ; Needs modlink.ahk, and the macro's gW, gH, scanL/T/R/B, InExcluded(), InsertNearest(), HumanMove(),
 ; CountsPerPixel and badBlocks. Without the mod every function here returns "nothing" and the macro uses the screen.
 BlocksFile := A_AppData "\WrenchMacros\mc_blocks.txt"
 WantedFile := A_AppData "\WrenchMacros\mc_wanted.txt"
-BlocksList := []        ; rows [kind, x, y, z, dist] and for "G" also [.., ax, ay, az]; nearest first
+BlocksList := []        ; rows [kind, x, y, z, dist, faceMask] and for "G" also [.., ax, ay, az]; nearest first
 BlocksFresh := false
 BlocksReadTick := 0
 BlockBadMs := 20000     ; how long a block that turned out not to be reachable is left alone
@@ -21,6 +20,9 @@ boBmp := 0
 boOld := 0
 boKeyBrush := 0
 boBrushes := Map()
+boPens := Map()
+; Cube faces: [bit in the face mask, axis (1 x, 2 y, 3 z), 0 for the low side or 1 for the high side]
+BoFaceDefs := [[0, 1, 0], [1, 1, 1], [2, 2, 0], [3, 2, 1], [4, 3, 0], [5, 3, 1]]
 
 BlocksWriteWanted(onMap) {
     txt := ""
@@ -65,11 +67,13 @@ BlocksUpdate() {
             f := StrSplit(ln, ",")
             if f.Length < 5
                 continue
-            row := [f[1], Integer(f[2]), Integer(f[3]), Integer(f[4]), Number(f[5])]
+            if f.Length < 6
+                continue
+            row := [f[1], Integer(f[2]), Integer(f[3]), Integer(f[4]), Number(f[5]), Integer(f[6])]
             if f[1] = "G" {
-                if f.Length < 8
+                if f.Length < 9
                     continue
-                row.Push(Number(f[6]), Number(f[7]), Number(f[8]))
+                row.Push(Number(f[7]), Number(f[8]), Number(f[9]))
             }
             list.Push(row)
         }
@@ -138,7 +142,7 @@ ModFindTarget() {
     for row in BlocksList {
         if row[1] != "G" || BlockIsBad(row)
             continue
-        p := BlocksProject(cam, row[6], row[7], row[8])
+        p := BlocksProject(cam, row[7], row[8], row[9])
         if !IsObject(p)
             continue
         if p[1] < scanL || p[1] > scanR || p[2] < scanT || p[2] > scanB || InExcluded(p[1], p[2], 0)
@@ -167,7 +171,7 @@ ModTurnToNearest() {
     }
     if !IsObject(near)
         return false
-    dx := near[6] - cam["x"], dy := near[7] - cam["y"], dz := near[8] - cam["z"]
+    dx := near[7] - cam["x"], dy := near[8] - cam["y"], dz := near[9] - cam["z"]
     len := Sqrt(dx * dx + dy * dy + dz * dz)
     if len < 0.1
         return false
@@ -209,25 +213,27 @@ BoToggle() {
 }
 
 BoCreate() {
-    global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes, gW, gH
+    global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes, boPens, gW, gH
     BoDestroy()
     boGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
     boGui.BackColor := "010101"
     boGui.Show("NoActivate x0 y0 w" gW " h" gH)
-    WinSetTransColor("010101", boGui.Hwnd)
+    ; color key 010101 is see-through, everything else is drawn with this much opacity (0 to 255)
+    WinSetTransColor("010101 110", boGui.Hwnd)
     boDc := DllCall("GetDC", "Ptr", boGui.Hwnd, "Ptr")
     boMem := DllCall("CreateCompatibleDC", "Ptr", boDc, "Ptr")
     boBmp := DllCall("CreateCompatibleBitmap", "Ptr", boDc, "Int", gW, "Int", gH, "Ptr")
     boOld := DllCall("SelectObject", "Ptr", boMem, "Ptr", boBmp, "Ptr")
     boKeyBrush := DllCall("CreateSolidBrush", "UInt", 0x010101, "Ptr")
-    ; COLORREF is 0x00BBGGRR
+    ; COLORREF is 0x00BBGGRR: green and red
     boBrushes := Map("G", DllCall("CreateSolidBrush", "UInt", 0x60E000, "Ptr")
-        , "Y", DllCall("CreateSolidBrush", "UInt", 0x00B0FF, "Ptr")
-        , "R", DllCall("CreateSolidBrush", "UInt", 0x4040FF, "Ptr"))
+        , "R", DllCall("CreateSolidBrush", "UInt", 0x3030FF, "Ptr"))
+    boPens := Map("G", DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", 0x60E000, "Ptr")
+        , "R", DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", 0x3030FF, "Ptr"))
 }
 
 BoDestroy() {
-    global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes
+    global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes, boPens
     if boMem {
         DllCall("SelectObject", "Ptr", boMem, "Ptr", boOld)
         DllCall("DeleteObject", "Ptr", boBmp)
@@ -239,13 +245,15 @@ BoDestroy() {
         DllCall("DeleteObject", "Ptr", boKeyBrush)
     for k, b in boBrushes
         DllCall("DeleteObject", "Ptr", b)
+    for k, b in boPens
+        DllCall("DeleteObject", "Ptr", b)
     if boGui
         boGui.Destroy()
-    boGui := 0, boDc := 0, boMem := 0, boBmp := 0, boOld := 0, boKeyBrush := 0, boBrushes := Map()
+    boGui := 0, boDc := 0, boMem := 0, boBmp := 0, boOld := 0, boKeyBrush := 0, boBrushes := Map(), boPens := Map()
 }
 
 BoDraw() {
-    global boOn, boGui, boDc, boMem, boKeyBrush, boBrushes, BlocksList, gW, gH, WinMatch
+    global boOn, boGui, boDc, boMem, boKeyBrush, BlocksList, gW, gH, WinMatch
     if !boOn || !boGui
         return
     rc := Buffer(16, 0)
@@ -253,40 +261,49 @@ BoDraw() {
     DllCall("FillRect", "Ptr", boMem, "Ptr", rc, "Ptr", boKeyBrush)
     cam := BlocksCamera()
     if WinActive(WinMatch) && IsObject(cam) && BlocksUpdate() {
-        ; far to near would be nicer, but the list is nearest first: draw it backwards so near boxes end up on top
+        ; the list is nearest first: draw it backwards so near blocks end up on top
         i := BlocksList.Length
         while i >= 1 {
             row := BlocksList[i]
             i--
-            x := row[2], y := row[3], z := row[4]
-            if !BoRect(cam, x, y, z, &l, &t, &r, &b)
-                continue
-            if r < 0 || l > gW || b < 0 || t > gH || r - l > gW
-                continue
-            NumPut("Int", Round(l), "Int", Round(t), "Int", Round(r), "Int", Round(b), rc)
-            DllCall("FrameRect", "Ptr", boMem, "Ptr", rc, "Ptr", boBrushes[row[1]])
-            if row[1] = "G" {
-                NumPut("Int", Round(l) + 1, "Int", Round(t) + 1, "Int", Round(r) - 1, "Int", Round(b) - 1, rc)
-                DllCall("FrameRect", "Ptr", boMem, "Ptr", rc, "Ptr", boBrushes["G"])
-            }
+            if row[1] = "G" || row[1] = "R"
+                BoBlock(cam, row)
         }
     }
     DllCall("BitBlt", "Ptr", boDc, "Int", 0, "Int", 0, "Int", gW, "Int", gH, "Ptr", boMem, "Int", 0, "Int", 0, "UInt", 0x00CC0020)
 }
 
-; Screen rectangle around the 8 corners of block (x, y, z). False when a corner is behind the camera.
-BoRect(cam, x, y, z, &l, &t, &r, &b) {
-    global gW, gH
-    l := gW, t := gH, r := 0, b := 0
-    for cx in [x, x + 1] {
-        for cy in [y, y + 1] {
-            for cz in [z, z + 1] {
-                p := BlocksProject(cam, cx, cy, cz)
-                if !IsObject(p)
-                    return false
-                l := Min(l, p[1]), r := Max(r, p[1]), t := Min(t, p[2]), b := Max(b, p[2])
+; Fills the faces of one block that are free (no block in front of them) and turned toward the camera.
+BoBlock(cam, row) {
+    global boMem, boBrushes, boPens, BoFaceDefs
+    x := row[2], y := row[3], z := row[4], mask := row[6]
+    DllCall("SelectObject", "Ptr", boMem, "Ptr", boBrushes[row[1]])
+    DllCall("SelectObject", "Ptr", boMem, "Ptr", boPens[row[1]])
+    pts := Buffer(32, 0)
+    for f in BoFaceDefs {
+        if !(mask & (1 << f[1]))
+            continue
+        axis := f[2], hi := f[3]
+        plane := (axis = 1 ? x : (axis = 2 ? y : z)) + hi
+        camv := axis = 1 ? cam["x"] : (axis = 2 ? cam["y"] : cam["z"])
+        if (hi ? camv <= plane : camv >= plane)
+            continue
+        ok := true
+        n := 0
+        for uv in [[0, 0], [1, 0], [1, 1], [0, 1]] {
+            u := uv[1], v := uv[2]
+            cx := axis = 1 ? plane : x + u
+            cy := axis = 2 ? plane : y + (axis = 1 ? u : v)
+            cz := axis = 3 ? plane : z + v
+            p := BlocksProject(cam, cx, cy, cz)
+            if !IsObject(p) {
+                ok := false
+                break
             }
+            NumPut("Int", Round(p[1]), "Int", Round(p[2]), pts, n * 8)
+            n++
         }
+        if ok
+            DllCall("Polygon", "Ptr", boMem, "Ptr", pts, "Int", 4)
     }
-    return true
 }

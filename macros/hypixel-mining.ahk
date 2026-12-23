@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.7
+; @version: v1.8
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3

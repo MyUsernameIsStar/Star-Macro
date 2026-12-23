@@ -34,8 +34,9 @@ import java.util.Set;
  * %APPDATA%\WrenchMacros:
  * <ul>
  *   <li>mc_state.txt: one line, every tick. What the crosshair is on (also beyond reach) plus the camera.</li>
- *   <li>mc_blocks.txt: four times a second. The blocks around the player, sorted into G (mineable and a face
- *       points at you), Y (mineable but covered), R (anything else with a free face toward you).</li>
+ *   <li>mc_blocks.txt: four times a second. The blocks around the player: G (mineable and a face points at
+ *       you), Y (mineable but covered), R (bedrock with a free face toward you). Every row carries a mask of its
+ *       free faces: bit 0 is -x, 1 is +x, 2 is -y, 3 is +y, 4 is -z, 5 is +z.</li>
  * </ul>
  * What counts as mineable is read from mc_wanted.txt (one block name per line, written by the macro).
  */
@@ -52,7 +53,7 @@ public final class BlockProbe implements ClientModInitializer {
     private static final int MAX_RED_ROWS = 150;
     private static final double FACE_INSET = 0.49;
 
-    private record Row(char kind, int x, int y, int z, double dist, double ax, double ay, double az) {}
+    private record Row(char kind, int x, int y, int z, double dist, int mask, double ax, double ay, double az) {}
 
     private Path stateFile;
     private Path stateTmp;
@@ -142,7 +143,7 @@ public final class BlockProbe implements ClientModInitializer {
         sb.append("v=1;t=").append(now).append(";n=").append(rows.size()).append('\n');
         for (Row r : rows) {
             sb.append(r.kind()).append(',').append(r.x()).append(',').append(r.y()).append(',').append(r.z())
-                    .append(',').append(String.format(Locale.ROOT, "%.2f", r.dist()));
+                    .append(',').append(String.format(Locale.ROOT, "%.2f", r.dist())).append(',').append(r.mask());
             if (r.kind() == 'G') {
                 sb.append(String.format(Locale.ROOT, ",%.3f,%.3f,%.3f", r.ax(), r.ay(), r.az()));
             }
@@ -170,6 +171,9 @@ public final class BlockProbe implements ClientModInitializer {
                     }
                     String name = nameOf(state.getBlock());
                     boolean isWanted = wanted.contains(name);
+                    if (!isWanted && !name.equals("bedrock")) {
+                        continue;
+                    }
                     double cx = p.getX() + 0.5;
                     double cy = p.getY() + 0.5;
                     double cz = p.getZ() + 0.5;
@@ -183,11 +187,13 @@ public final class BlockProbe implements ClientModInitializer {
                     // The free face that points most directly at the player, if any.
                     Direction best = null;
                     double bestDot = 0.0;
+                    int mask = 0;
                     for (Direction dir : dirs) {
                         q.setWithOffset(p, dir);
                         if (!level.getBlockState(q).isAir()) {
                             continue;
                         }
+                        mask |= 1 << faceBit(dir);
                         double dot = dir.getStepX() * ex + dir.getStepY() * ey + dir.getStepZ() * ez;
                         if (dot > bestDot) {
                             bestDot = dot;
@@ -198,14 +204,14 @@ public final class BlockProbe implements ClientModInitializer {
                     int y = p.getY();
                     int z = p.getZ();
                     if (isWanted && best != null) {
-                        wantedRows.add(new Row('G', x, y, z, dist,
+                        wantedRows.add(new Row('G', x, y, z, dist, mask,
                                 cx + best.getStepX() * FACE_INSET,
                                 cy + best.getStepY() * FACE_INSET,
                                 cz + best.getStepZ() * FACE_INSET));
                     } else if (isWanted) {
-                        wantedRows.add(new Row('Y', x, y, z, dist, 0, 0, 0));
+                        wantedRows.add(new Row('Y', x, y, z, dist, 0, 0, 0, 0));
                     } else if (best != null) {
-                        redRows.add(new Row('R', x, y, z, dist, 0, 0, 0));
+                        redRows.add(new Row('R', x, y, z, dist, mask, 0, 0, 0));
                     }
                 }
             }
@@ -218,6 +224,17 @@ public final class BlockProbe implements ClientModInitializer {
         out.addAll(redRows.subList(0, Math.min(redRows.size(), MAX_RED_ROWS)));
         out.sort(byDist);
         return out;
+    }
+
+    /** 0 is -x, 1 is +x, 2 is -y, 3 is +y, 4 is -z, 5 is +z. */
+    private static int faceBit(Direction d) {
+        if (d.getStepX() != 0) {
+            return d.getStepX() > 0 ? 1 : 0;
+        }
+        if (d.getStepY() != 0) {
+            return d.getStepY() > 0 ? 3 : 2;
+        }
+        return d.getStepZ() > 0 ? 5 : 4;
     }
 
     private String nameOf(Block block) {
