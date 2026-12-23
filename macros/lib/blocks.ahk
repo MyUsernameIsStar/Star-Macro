@@ -1,6 +1,7 @@
 ; Uses the block scan that the BlockProbe mod writes (mc_blocks.txt) plus the camera from mc_state.txt:
 ;   - BlocksWriteWanted() tells the mod which block names are mineable (mc_wanted.txt)
-;   - BoToggle() tints the visible faces of the blocks: translucent green = mineable, translucent red = bedrock
+;   - BoToggle() tints the visible faces of the blocks like an ESP box: translucent green with a soft glow = mineable,
+;     translucent red = bedrock, thin solid blue edges around both
 ;   - ModFindTarget() / ModTurnToNearest() let the macro aim at, or turn toward, the nearest mineable block
 ; The overlay also draws a green line from the crosshair to the block the macro goes to next (see modmine.ahk).
 ; Needs modlink.ahk, and the macro's gW, gH, scanL/T/R/B, InExcluded(), InsertNearest(), HumanMove(),
@@ -29,6 +30,7 @@ boLineBmp := 0
 boLineOld := 0
 boLinePen := 0
 boRingPen := 0
+boEdgePen := 0
 ; Cube faces: [bit in the face mask, axis (1 x, 2 y, 3 z), 0 for the low side or 1 for the high side]
 BoFaceDefs := [[0, 1, 0], [1, 1, 1], [2, 2, 0], [3, 2, 1], [4, 3, 0], [5, 3, 1]]
 
@@ -222,7 +224,7 @@ BoToggle() {
 
 BoCreate() {
     global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes, boPens, gW, gH
-    global boLineGui, boLineDc, boLineMem, boLineBmp, boLineOld, boLinePen, boRingPen
+    global boLineGui, boLineDc, boLineMem, boLineBmp, boLineOld, boLinePen, boRingPen, boEdgePen
     BoDestroy()
     boGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
     boGui.BackColor := "010101"
@@ -237,8 +239,9 @@ BoCreate() {
     ; COLORREF is 0x00BBGGRR: green and red
     boBrushes := Map("G", DllCall("CreateSolidBrush", "UInt", 0x60E000, "Ptr")
         , "R", DllCall("CreateSolidBrush", "UInt", 0x3030FF, "Ptr"))
-    boPens := Map("G", DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", 0x60E000, "Ptr")
-        , "R", DllCall("CreatePen", "Int", 0, "Int", 1, "UInt", 0x3030FF, "Ptr"))
+    ; the pen is wider than the edge, so the fill spills a few pixels past the block: a soft glow
+    boPens := Map("G", DllCall("CreatePen", "Int", 0, "Int", 6, "UInt", 0x60E000, "Ptr")
+        , "R", DllCall("CreatePen", "Int", 0, "Int", 6, "UInt", 0x3030FF, "Ptr"))
     ; a second window for the line to the next block: same see-through color key but no fading, so it stays solid
     boLineGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
     boLineGui.BackColor := "010101"
@@ -250,11 +253,12 @@ BoCreate() {
     boLineOld := DllCall("SelectObject", "Ptr", boLineMem, "Ptr", boLineBmp, "Ptr")
     boLinePen := DllCall("CreatePen", "Int", 0, "Int", 3, "UInt", 0x00FF00, "Ptr")
     boRingPen := DllCall("CreatePen", "Int", 0, "Int", 2, "UInt", 0x00FF00, "Ptr")
+    boEdgePen := DllCall("CreatePen", "Int", 0, "Int", 2, "UInt", 0xFF5A28, "Ptr")   ; blue edges, 0x00BBGGRR
 }
 
 BoDestroy() {
     global boGui, boDc, boMem, boBmp, boOld, boKeyBrush, boBrushes, boPens
-    global boLineGui, boLineDc, boLineMem, boLineBmp, boLineOld, boLinePen, boRingPen
+    global boLineGui, boLineDc, boLineMem, boLineBmp, boLineOld, boLinePen, boRingPen, boEdgePen
     if boMem {
         DllCall("SelectObject", "Ptr", boMem, "Ptr", boOld)
         DllCall("DeleteObject", "Ptr", boBmp)
@@ -279,21 +283,24 @@ BoDestroy() {
         DllCall("DeleteObject", "Ptr", boLinePen)
     if boRingPen
         DllCall("DeleteObject", "Ptr", boRingPen)
+    if boEdgePen
+        DllCall("DeleteObject", "Ptr", boEdgePen)
     if boLineGui
         boLineGui.Destroy()
-    boLineGui := 0, boLineDc := 0, boLineMem := 0, boLineBmp := 0, boLineOld := 0, boLinePen := 0, boRingPen := 0
+    boLineGui := 0, boLineDc := 0, boLineMem := 0, boLineBmp := 0, boLineOld := 0, boLinePen := 0, boRingPen := 0, boEdgePen := 0
     if boGui
         boGui.Destroy()
     boGui := 0, boDc := 0, boMem := 0, boBmp := 0, boOld := 0, boKeyBrush := 0, boBrushes := Map(), boPens := Map()
 }
 
 BoDraw() {
-    global boOn, boGui, boDc, boMem, boKeyBrush, BlocksList, gW, gH, WinMatch
+    global boOn, boGui, boDc, boMem, boLineMem, boKeyBrush, BlocksList, gW, gH, WinMatch
     if !boOn || !boGui
         return
     rc := Buffer(16, 0)
     NumPut("Int", 0, "Int", 0, "Int", gW, "Int", gH, rc)
     DllCall("FillRect", "Ptr", boMem, "Ptr", rc, "Ptr", boKeyBrush)
+    DllCall("FillRect", "Ptr", boLineMem, "Ptr", rc, "Ptr", boKeyBrush)
     cam := BlocksCamera()
     if WinActive(WinMatch) && IsObject(cam) && BlocksUpdate() {
         ; the list is nearest first: draw it backwards so near blocks end up on top
@@ -309,6 +316,7 @@ BoDraw() {
     BoDrawLine(cam)
 }
 
+; (BoDraw has already cleared this window and drawn the blue block edges into it.)
 ; A solid green line from the crosshair to the block the macro goes to next, with a ring on the block. While the macro
 ; is not running it shows the block it would pick (the one nearest to the crosshair). A block behind you gets a line
 ; that points in its direction instead.
@@ -316,9 +324,6 @@ BoDrawLine(cam) {
     global boLineDc, boLineMem, boLinePen, boRingPen, boKeyBrush, gW, gH, WinMatch, running, ModNextKey
     if !boLineMem
         return
-    rc := Buffer(16, 0)
-    NumPut("Int", 0, "Int", 0, "Int", gW, "Int", gH, rc)
-    DllCall("FillRect", "Ptr", boLineMem, "Ptr", rc, "Ptr", boKeyBrush)
     if WinActive(WinMatch) && IsObject(cam) && BlocksFresh {
         row := ModFindRow(ModNextKey)
         if !IsObject(row) && !running
@@ -350,10 +355,13 @@ BoDrawLine(cam) {
 
 ; Fills the faces of one block that are free (no block in front of them) and turned toward the camera.
 BoBlock(cam, row) {
-    global boMem, boBrushes, boPens, BoFaceDefs
+    global boMem, boLineMem, boEdgePen, boBrushes, boPens, BoFaceDefs
     x := row[2], y := row[3], z := row[4], mask := row[6]
     DllCall("SelectObject", "Ptr", boMem, "Ptr", boBrushes[row[1]])
     DllCall("SelectObject", "Ptr", boMem, "Ptr", boPens[row[1]])
+    ; edges go into the solid window: thin blue lines, no fill
+    DllCall("SelectObject", "Ptr", boLineMem, "Ptr", boEdgePen)
+    DllCall("SelectObject", "Ptr", boLineMem, "Ptr", DllCall("GetStockObject", "Int", 5, "Ptr"))
     pts := Buffer(32, 0)
     for f in BoFaceDefs {
         if !(mask & (1 << f[1]))
@@ -378,7 +386,9 @@ BoBlock(cam, row) {
             NumPut("Int", Round(p[1]), "Int", Round(p[2]), pts, n * 8)
             n++
         }
-        if ok
+        if ok {
             DllCall("Polygon", "Ptr", boMem, "Ptr", pts, "Int", 4)
+            DllCall("Polygon", "Ptr", boLineMem, "Ptr", pts, "Int", 4)
+        }
     }
 }
