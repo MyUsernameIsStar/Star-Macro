@@ -3,7 +3,7 @@
 ;
 ; A macro includes this file and calls Overlay_Init once with its title, the window that must be active for its keys
 ; to work, and its actions:
-;   Overlay_Init("Hypixel Mining", "ahk_exe javaw.exe", [
+;   Overlay_Init("Mithril Mining", "ahk_exe javaw.exe", [
 ;       Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true), ...])
 ; "show" decides if the action gets a row in the overlay. The keys can be changed by the user (Ctrl+Alt+K, or the
 ; tray icon) and are saved in %AppData%\WrenchMacros\hotkeys.ini, one section per macro title.

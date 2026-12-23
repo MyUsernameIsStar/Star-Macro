@@ -1,6 +1,6 @@
 #Requires AutoHotkey v2.0
 #SingleInstance Force
-; @name: Hypixel Mining
+; @name: Mithril Mining
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds Dwarven Mines blocks by color, aims with human-like mouse moves, mines and walks on.
@@ -105,7 +105,7 @@ OnExit(Cleanup)
 
 boxGuis := []
 scanGuis := []
-Overlay_Init("Hypixel Mining", WinMatch, [
+Overlay_Init("Mithril Mining", WinMatch, [
     Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
     Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
     Map("id", "detect", "label", "Show search area", "default", "F7", "fn", ToggleScan, "show", true),
