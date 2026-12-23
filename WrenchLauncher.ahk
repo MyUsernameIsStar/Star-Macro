@@ -186,8 +186,7 @@ BuildArtWindow() {
             continue
         m := byFile[file]
         m["pics"] := []
-        AddStatePic(m, lay, sec, "btn", "btn_open.png", "btn_close.png", true)
-        AddStatePic(m, lay, sec, "hero", "hero_open.png", "hero_close.png", true)
+        AddStatePic(m, lay, sec, "btn", "btn_open_" A_Index ".png", "btn_close_" A_Index ".png", true)
         AddStatePic(m, lay, sec, "pill", "pill_ready_" A_Index ".png", "pill_loaded_" A_Index ".png", false)
     }
 

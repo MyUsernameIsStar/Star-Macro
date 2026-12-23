@@ -7,6 +7,7 @@
 ; @color: 5B1FBF
 ; @icon: x2
 ; @order: 1
+; @focus: 0.15
 CoordMode "Mouse", "Screen"
 SendMode "Event"
 SetMouseDelay 30
