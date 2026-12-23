@@ -1,0 +1,54 @@
+# One-off helper: prints the real Minecraft 26.2 and Fabric API class signatures that the mod's in-game overlay needs,
+# into the log of this run (Actions tab > the run > "Print signatures"), so the overlay code is written against the
+# real names instead of guesses. It builds nothing that is published.
+name: mod-probe
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/mod-probe.yml"
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.5.1"
+      - name: Build once so Loom downloads Minecraft and Fabric API
+        working-directory: mod
+        run: gradle build --no-daemon
+      - name: Print signatures
+        run: |
+          set +e
+          MC=$(find / -name '*.jar' 2>/dev/null | grep -i 'minecraft' | grep -iv 'sources' | grep -E '26\.2' | head -3)
+          FAPI=$(find / -name '*.jar' 2>/dev/null | grep -i 'fabric-rendering-v1\|fabric-api-base\|fabric-rendering' | grep -iv sources | head -6)
+          echo "MC jars:"; echo "$MC"
+          echo "Fabric rendering jars:"; echo "$FAPI"
+          CP=$(echo "$MC $FAPI" | tr ' ' ':')
+          # every Minecraft/Fabric jar the build resolved, for javap's classpath
+          ALL=$(find / -name '*.jar' 2>/dev/null | grep -E 'loom|\.gradle/caches/modules-2' | tr '\n' ':')
+          for jar in $MC $FAPI; do
+            for name in StagedVertexBuffer RenderPipeline 'RenderPipeline\$Builder' 'RenderPipeline\$Snippet' RenderPipelines PrimitiveTopology BindGroupLayouts RenderSystem DynamicUniforms \
+                        LevelRenderEvents LevelExtractionEvents LevelRenderContext LevelTerrainRenderContext LevelTranslucentRenderContext LevelExtractionContext \
+                        CameraRenderState LevelRenderState RenderPass GpuBufferSlice BlendFunction DepthStencilState BlendEquation VertexFormat DefaultVertexFormat \
+                        HudElementRegistry HudElement GuiGraphicsExtractor Gizmos GizmoStyle; do
+              for cls in $(unzip -Z1 "$jar" 2>/dev/null | grep -E "/${name}\.class$"); do
+                c=${cls%.class}; c=${c//\//.}
+                echo "=================== $c   ($jar)"
+                javap -public -cp "$ALL" "$c" 2>&1 | head -150
+              done
+            done
+          done
+          echo "=================== LevelRenderEvents nested classes"
+          for jar in $FAPI; do unzip -Z1 "$jar" 2>/dev/null | grep -E 'rendering/v1/level/.*\.class$'; done
+          echo "=================== Minecraft classes with these words in their names"
+          for jar in $MC; do unzip -Z1 "$jar" 2>/dev/null | grep -E 'Gizmo|StagedVertex|SubmitNodeCollector|LevelRenderer\.class|DebugRenderer' | head -60; done
