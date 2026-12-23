@@ -53,7 +53,10 @@ def read_macros():
     macros = []
     for path in sorted(MACRO_DIR.glob("*.ahk")):
         m = {"file": path.name, "name": path.stem, "category": "Macro", "desc": "", "version": "",
-             "color": "5B1FBF", "icon": "", "order": "100", "image": None}
+             "color": "5B1FBF", "icon": "", "order": "100", "image": None, "logo": None}
+        logo = MACRO_DIR / f"{path.stem}.logo.png"
+        if logo.exists():
+            m["logo"] = logo
         for ext in ("png", "jpg", "jpeg"):
             cand = MACRO_DIR / f"{path.stem}.{ext}"
             if cand.exists():
@@ -213,6 +216,19 @@ def art(m, w, h):
     light_layer = light_layer.filter(ImageFilter.GaussianBlur(H * 0.22))
     img = Image.alpha_composite(img, light_layer)
 
+    if m["logo"]:
+        logo = Image.open(m["logo"]).convert("RGBA")
+        lh = int(H * 0.74)
+        logo = logo.resize((max(1, int(logo.width * lh / logo.height)), lh), Image.LANCZOS)
+        lx, ly = (W - logo.width) // 2, (H - logo.height) // 2
+        shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        shadow.paste((0, 0, 0, 170), (lx, ly + int(h * 0.04 * K)), logo.split()[3])
+        img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(h * 0.06 * K)))
+        top = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        top.paste(logo, (lx, ly))
+        img = Image.alpha_composite(img, top)
+        return add_sparkles(img, rng, W, H)
+
     glyph = m["icon"] or m["name"][:1].upper()
     size = h * 0.5
     f = ImageFont.truetype(str(FONT_DIR / "Inter-ExtraBold.otf"), int(size * K))
@@ -225,6 +241,10 @@ def art(m, w, h):
     img = Image.alpha_composite(img, shadow)
     ImageDraw.Draw(img).text((W / 2, H * 0.53), glyph, font=f, fill=WHITE + (255,), anchor="mm")
 
+    return add_sparkles(img, rng, W, H)
+
+
+def add_sparkles(img, rng, W, H):
     d = ImageDraw.Draw(img, "RGBA")
     placed, spots, tries = 0, [], 0
     while placed < 9 and tries < 400:
