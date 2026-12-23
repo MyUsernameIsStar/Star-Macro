@@ -51,7 +51,12 @@ jobs:
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "ahk"
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          Invoke-WebRequest "https://www.autohotkey.com/download/ahk-v2.zip" -OutFile "$dir\ahk.zip"
+          # autohotkey.com blocks build machines with a browser check, so both downloads come from GitHub releases.
+          $h = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $ahkRels = Invoke-RestMethod "https://api.github.com/repos/AutoHotkey/AutoHotkey/releases?per_page=30" -Headers $h
+          $ahkAsset = $ahkRels | Where-Object { -not $_.prerelease } | ForEach-Object { $_.assets } | Where-Object { $_.name -match '^AutoHotkey_2\.[0-9.]+\.zip$' } | Select-Object -First 1
+          if (-not $ahkAsset) { throw "No AutoHotkey v2 zip found on the AutoHotkey releases" }
+          Invoke-WebRequest $ahkAsset.browser_download_url -OutFile "$dir\ahk.zip"
           Expand-Archive "$dir\ahk.zip" -DestinationPath $dir
           $rel = Invoke-RestMethod "https://api.github.com/repos/AutoHotkey/Ahk2Exe/releases/latest" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
           $asset = $rel.assets | Where-Object { $_.name -like "*.zip" } | Select-Object -First 1
