@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.3
+; @version: v1.4
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -89,6 +89,7 @@ debugDone := 0
 useReadout := false
 badSpots := []
 emptyReads := 0
+calibrated := 0
 
 gW := A_ScreenWidth
 gH := A_ScreenHeight
@@ -120,6 +121,7 @@ Overlay_Init("Mithril Mining", WinMatch, [
     Map("id", "learn", "label", "Learn color at crosshair", "default", "F8", "fn", LearnColor, "show", false),
     Map("id", "forget", "label", "Forget learned colors", "default", "F6", "fn", ForgetLearned, "show", false),
     Map("id", "readout", "label", "Set up block readout", "default", "F4", "fn", ForceDebugSetup, "show", false),
+    Map("id", "calibrate", "label", "Calibrate aim", "default", "Insert", "fn", CalibrateNow, "show", false),
     Map("id", "aimup", "label", "Aim moves bigger", "default", "PgUp", "fn", () => TuneAim(1.15), "show", false),
     Map("id", "aimdown", "label", "Aim moves smaller", "default", "PgDn", "fn", () => TuneAim(1 / 1.15), "show", false)])
 SetTimer KeepFramesOnTop, 300
@@ -148,6 +150,8 @@ Start() {
     ; reliable than judging colors; the colors are only a fallback and a way to find blocks in the picture.
     if GrabScreen()
         useReadout := ReadTargetedBlock() != "" || debugDone = 1
+    if !calibrated && !CalibrateAim()
+        Note "aim calibration did not work, using CountsPerPixel " CountsPerPixel
     mined := 0
     stuckCount := 0
     searchFails := 0
@@ -304,11 +308,144 @@ SearchTurn() {
     searchFails++
     dir := Random(0, 1) ? 1 : -1
     HumanMove(dir * Random(TurnCounts[1], TurnCounts[2]), Random(-45, 45))
-    Sleep Random(120, 260)
+    Sleep Random(50, 110)
     if searchFails >= 4 {
         WalkForward(Random(ForwardTapMs[1], ForwardTapMs[2]))
         searchFails := 0
     }
+}
+
+; ---- Aim calibration -----------------------------------------------------------------------
+; How many mouse counts turn the view by one screen pixel depends on the in-game sensitivity and the field of view,
+; so it is measured once: turn the view by a known number of counts and find by how many pixels the picture slid
+; (a sum of absolute differences over a strip of the screen, with the crosshair left out). The result is saved.
+
+CalibrateNow() {
+    if running {
+        Note "stop the macro first (" Overlay_KeyOf("stop") ")"
+        return
+    }
+    if !WinActive(WinMatch) {
+        Note "open Minecraft first"
+        return
+    }
+    Note CalibrateAim() ? "aim calibrated: " CountsPerPixel " counts per pixel" : "calibration failed, try again looking at a wall"
+}
+
+CalibrateAim() {
+    global CountsPerPixel, calibrated
+    cpp := CalibratePass(120, 8, 700)
+    if !cpp
+        return false
+    ; second pass with a turn of about 300 pixels for a precise value
+    cpp2 := CalibratePass(Round(300 * cpp), 100, 650)
+    if cpp2
+        cpp := cpp2
+    CountsPerPixel := Round(cpp, 3)
+    calibrated := 1
+    SaveSettings()
+    return true
+}
+
+; Turns the view by `counts` to the right and measures the slide in pixels; gives counts per pixel or 0.
+CalibratePass(counts, smin, smax) {
+    if !GrabScreen()
+        return 0
+    cx := gW // 2
+    cy := gH // 2
+    step := 6
+    x0 := cx - 100
+    y0 := cy - 150
+    smax := Min(smax, x0 - 3)
+    refs := []
+    xs := []
+    ys := []
+    Loop 34 {
+        x := x0 + (A_Index - 1) * step
+        Loop 50 {
+            y := y0 + (A_Index - 1) * step
+            if Abs(x - cx) < 30 && Abs(y - cy) < 30
+                continue
+            xs.Push(x)
+            ys.Push(y)
+            refs.Push((NumGet(gBits, (y * gW + x) * 4, "UInt") >> 8) & 0xFF)
+        }
+    }
+    sent := 0
+    Loop 20 {
+        tgt := Round(counts * A_Index / 20)
+        MouseRel(tgt - sent, 0)
+        sent := tgt
+        Sleep 10
+    }
+    Sleep 220
+    ok := GrabScreen()
+    Loop 20 {
+        tgt := Round(counts * (20 - A_Index) / 20)
+        MouseRel(tgt - sent, 0)
+        sent := tgt
+        Sleep 10
+    }
+    Sleep 150
+    if !ok
+        return 0
+    n := refs.Length
+    best := 1e18
+    bestShift := 0
+    total := 0
+    tried := 0
+    sh := smin
+    while sh <= smax {
+        sad := 0
+        i := 1
+        while i <= n {
+            sad += Abs(refs[i] - ((NumGet(gBits, (ys[i] * gW + xs[i] - sh) * 4, "UInt") >> 8) & 0xFF))
+            if sad > best
+                break
+            i++
+        }
+        total += Min(sad, best)
+        tried++
+        if sad < best {
+            best := sad
+            bestShift := sh
+        }
+        sh += 2
+    }
+    if !bestShift
+        return 0
+    ; refine by one pixel around the best coarse shift
+    for sh in [bestShift - 1, bestShift + 1] {
+        sad := 0
+        i := 1
+        while i <= n {
+            sad += Abs(refs[i] - ((NumGet(gBits, (ys[i] * gW + xs[i] - sh) * 4, "UInt") >> 8) & 0xFF))
+            i++
+        }
+        if sad < best {
+            best := sad
+            bestShift := sh
+        }
+    }
+    ; a clear minimum is needed, otherwise the picture had no usable detail (or something moved)
+    mean := 0
+    sh := smin
+    cnt := 0
+    while sh <= smax && cnt < 40 {
+        sad := 0
+        i := 1
+        while i <= n {
+            sad += Abs(refs[i] - ((NumGet(gBits, (ys[i] * gW + xs[i] - sh - 1) * 4, "UInt") >> 8) & 0xFF))
+            i += 4
+        }
+        mean += sad * 4
+        cnt++
+        sh += Max(1, (smax - smin) // 40)
+    }
+    mean /= Max(1, cnt)
+    if best > mean * 0.75
+        return 0
+    return counts / bestShift
 }
 
 ; Moves the view onto a target in one smooth move (a second small one only if still off). With the readout on, the
@@ -410,7 +547,7 @@ WalkForward(ms) {
         Sleep 15
     Send "{w up}"
     wDown := false
-    Sleep Random(80, 200)
+    Sleep Random(40, 100)
 }
 
 TakeBreak() {
@@ -456,8 +593,8 @@ HumanMove(dx, dy, ms := 0) {
     if dist < 1
         return
     if !ms
-        ms := (140 + dist * 0.7) * Random(90, 115) / 100
-    ms := Min(ms, 1100)
+        ms := (80 + dist * 0.32) * Random(90, 115) / 100
+    ms := Min(ms, 480)
     if dist > 300 && Random(1, 100) <= 12 {
         k := 1 + Random(30, 70) / 1000
         MoveCurve(dx * k, dy * k, ms)
@@ -973,15 +1110,17 @@ ForgetLearned() {
 }
 
 TuneAim(factor) {
-    global CountsPerPixel
+    global CountsPerPixel, calibrated
+    calibrated := 1
     CountsPerPixel := Round(CountsPerPixel * factor, 3)
     SaveSettings()
     Note "CountsPerPixel " CountsPerPixel " (" Overlay_KeyOf("aimup") " = bigger aim moves, " Overlay_KeyOf("aimdown") " = smaller)"
 }
 
 LoadSettings() {
-    global CountsPerPixel, learned, debugDone
+    global CountsPerPixel, learned, debugDone, calibrated
     try debugDone := Integer(IniRead(IniFile, "debug", "done", "0"))
+    try calibrated := Integer(IniRead(IniFile, "settings", "calibrated", "0"))
     try CountsPerPixel := Number(IniRead(IniFile, "settings", "CountsPerPixel", CountsPerPixel))
     n := 0
     try n := Integer(IniRead(IniFile, "learned", "count", "0"))
@@ -995,6 +1134,7 @@ LoadSettings() {
 SaveSettings() {
     try {
         IniWrite CountsPerPixel, IniFile, "settings", "CountsPerPixel"
+        IniWrite calibrated, IniFile, "settings", "calibrated"
         IniWrite debugDone, IniFile, "debug", "done"
         IniDelete IniFile, "learned"
         IniWrite learned.Length, IniFile, "learned", "count"
