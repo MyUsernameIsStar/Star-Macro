@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds Dwarven Mines blocks by color, aims with human-like mouse moves, mines and walks on.
-; @version: v0.2
+; @version: v0.3
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -80,6 +80,7 @@ showScan := false
 hotCells := []
 lastTarget := []
 stateName := ""
+debugDone := 0
 
 gW := A_ScreenWidth
 gH := A_ScreenHeight
@@ -114,6 +115,7 @@ F10::Stop("F10 pressed")
 F7::ToggleScan()
 F8::LearnColor()
 F6::ForgetLearned()
+F4::ForceDebugSetup()
 PgUp::TuneAim(1.15)
 PgDn::TuneAim(1 / 1.15)
 
@@ -130,6 +132,12 @@ Start() {
     if PaletteCount() = 0 {
         MsgBox "Not started: no block colors are on. Turn a block type on in BlockOn, or aim at a block and press F8."
         return
+    }
+    ; The macro wants Minecraft's "Targeted Block" readout (top left). If it is not on screen and was never set
+    ; up, do the one-time setup first. Looking at air also hides it, so after a successful setup this is skipped.
+    if !DebugReadoutVisible() && !debugDone {
+        if !SetupDebugReadout()
+            return
     }
     mined := 0
     stuckCount := 0
@@ -607,6 +615,159 @@ InExcluded(x, y, cell) {
     return false
 }
 
+; ---- Block readout: Minecraft's "Targeted Block" text in the top left --------------------------
+; The text is drawn in the debug color 0xE0E0E0. In your screenshots the top-left corner holds about 6000 pixels of it
+; with the readout on, and none without it. It only shows while the crosshair is on a block within reach.
+
+DebugReadoutVisible() {
+    if !GrabScreen()
+        return false
+    sx := gW / 1920
+    sy := gH / 1080
+    count := 0
+    y := 0
+    while y < Round(62 * sy) {
+        row := y * gW * 4
+        x := 0
+        while x < Round(470 * sx) {
+            v := NumGet(gBits, row + x * 4, "UInt")
+            if Abs(((v >> 16) & 0xFF) - 224) <= 2 && Abs(((v >> 8) & 0xFF) - 224) <= 2 && Abs((v & 0xFF) - 224) <= 2
+                count++
+            x += 2
+        }
+        y++
+    }
+    return count >= 300
+}
+
+ForceDebugSetup() {
+    if running {
+        Note "stop the macro first (F10)"
+        return
+    }
+    if !WinActive(WinMatch) {
+        Note "click into Minecraft first"
+        return
+    }
+    SetupDebugReadout()
+}
+
+; F3+F6 opens "Debug Options". Searches for looking_at_, switches looking_at_block_state to Always, closes the screen.
+; Returns true when the Always button shows as selected afterwards. Otherwise the screen stays open for you.
+SetupDebugReadout() {
+    global debugDone
+    Note "setting up the block readout (F3+F6)..."
+    SendEvent "{F3 down}"
+    Sleep 80
+    SendEvent "{F6 down}"
+    Sleep 80
+    SendEvent "{F6 up}"
+    Sleep 60
+    SendEvent "{F3 up}"
+
+    found := false
+    Loop 14 {
+        Sleep 150
+        if GrabScreen() && FindSearchBox(&bx1, &by1, &bx2, &by2) {
+            found := true
+            break
+        }
+    }
+    if !found {
+        MsgBox "The Debug Options screen did not show up after F3+F6, so nothing was changed.`n`nIf it opened anyway, set looking_at_block_state to Always yourself, close it with Esc, and press F9 again."
+        return false
+    }
+    scale := Max(1, Round((by2 - by1 + 1) / 20))
+    MouseMove bx1 + 20 * scale, by1 + (by2 - by1) // 2, 3
+    Click
+    Sleep 200
+    SendText "looking_at_"
+    Sleep 450
+
+    ; The first row is looking_at_block_state; its "Always" button sits right of the search box, a fixed distance below it.
+    ; Distances measured on your screenshot (GUI scale 3): 44 px left of the box's right edge, 255 px below its top edge.
+    cx := bx2 - Round(44 * scale / 3)
+    cy := by1 + Round(255 * scale / 3)
+    if !AlwaysSelected(cx, cy, scale) {
+        MouseMove cx, cy, 4
+        Click
+        Sleep 350
+    }
+    ok := AlwaysSelected(cx, cy, scale)
+    if !ok {
+        MsgBox "I could not confirm that looking_at_block_state is set to Always.`n`nClick Always on that row yourself, close the screen with Esc, and press F9 again."
+        return false
+    }
+    Send "{Escape}"
+    Sleep 350
+    debugDone := 1
+    SaveSettings()
+    Note "block readout is on (looking_at_block_state = Always)"
+    return true
+}
+
+; The selected state shows "Always" in red (0xFF5555). Counts those pixels around the button.
+AlwaysSelected(cx, cy, scale) {
+    if !GrabScreen()
+        return false
+    n := 0
+    y := cy - 10 * scale
+    while y <= cy + 10 * scale {
+        row := y * gW * 4
+        x := cx - 24 * scale
+        while x <= cx + 24 * scale {
+            if x >= 0 && y >= 0 && x < gW && y < gH
+                && (NumGet(gBits, row + x * 4, "UInt") & 0xFFFFFF) = 0xFF5555
+                n++
+            x++
+        }
+        y++
+    }
+    return n >= 12
+}
+
+; Finds the white-bordered search box on the Debug Options screen: a long pure-white line near the top, and the matching
+; line below it. Gives the outer corners.
+FindSearchBox(&x1, &y1, &x2, &y2) {
+    minRun := Round(140 * gW / 1920)
+    y := 0
+    while y < gH // 3 {
+        row := y * gW * 4
+        x := 0
+        start := -1
+        last := -1
+        while x < gW {
+            if (NumGet(gBits, row + x * 4, "UInt") & 0xF8F8F8) = 0xF8F8F8 {
+                if start < 0
+                    start := x
+                last := x
+            } else if start >= 0 {
+                if last - start >= minRun
+                    break
+                start := -1
+            }
+            x += 2
+        }
+        if start >= 0 && last - start >= minRun {
+            x1 := start
+            x2 := last
+            y1 := y
+            probe := x2 - 20
+            yy := y1 + 8
+            while yy < y1 + 160 && (NumGet(gBits, yy * gW * 4 + probe * 4, "UInt") & 0xF8F8F8) != 0xF8F8F8
+                yy++
+            if yy >= y1 + 160
+                return false
+            while yy < gH && (NumGet(gBits, (yy + 1) * gW * 4 + probe * 4, "UInt") & 0xF8F8F8) = 0xF8F8F8
+                yy++
+            y2 := yy
+            return true
+        }
+        y += 2
+    }
+    return false
+}
+
 ; ---- Learning colors and tuning ------------------------------------------------------------
 
 ; F8: adds the colors around the crosshair (31x31 pixels) to the palette and saves them.
@@ -673,7 +834,8 @@ TuneAim(factor) {
 }
 
 LoadSettings() {
-    global CountsPerPixel, learned
+    global CountsPerPixel, learned, debugDone
+    try debugDone := Integer(IniRead(IniFile, "debug", "done", "0"))
     try CountsPerPixel := Number(IniRead(IniFile, "settings", "CountsPerPixel", CountsPerPixel))
     n := 0
     try n := Integer(IniRead(IniFile, "learned", "count", "0"))
@@ -687,6 +849,7 @@ LoadSettings() {
 SaveSettings() {
     try {
         IniWrite CountsPerPixel, IniFile, "settings", "CountsPerPixel"
+        IniWrite debugDone, IniFile, "debug", "done"
         IniDelete IniFile, "learned"
         IniWrite learned.Length, IniFile, "learned", "count"
         for i, c in learned
@@ -773,7 +936,7 @@ BuildStatus() {
     statusGui.SetFont("s9 norm cFFFFFF", "Consolas")
     stateText := statusGui.AddText("xm y+4 w196", " ")
     statusGui.SetFont("s9 norm cB79CFF", "Consolas")
-    statusGui.AddText("xm y+8 w196", "F9   start`nF10  stop`nF7   show search area`nF8   learn color at crosshair`nF6   forget learned colors`nPgUp/PgDn  aim size")
+    statusGui.AddText("xm y+8 w196", "F9   start`nF10  stop`nF7   show search area`nF8   learn color at crosshair`nF6   forget learned colors`nF4   set up block readout`nPgUp/PgDn  aim size")
 
     statusGui.Show("NoActivate Hide AutoSize")
     statusGui.GetPos(, , &width, &height)
