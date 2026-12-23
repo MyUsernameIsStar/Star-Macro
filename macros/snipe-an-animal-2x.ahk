@@ -4,11 +4,12 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Spots the x2 bubble and clicks it.
-; @version: v0.3
+; @version: v0.4
 ; @color: 5B1FBF
 ; @icon: x2
 ; @order: 1
 ; @focus: 0.15
+#Include "%A_ScriptDir%\lib\overlay.ahk"
 CoordMode "Mouse", "Screen"
 SendMode "Event"
 SetMouseDelay 30
@@ -53,22 +54,18 @@ InitGrab()
 OnExit(Cleanup)
 
 boxGuis := []
-statusGui := ""
-statusOutline := ""
-statusText := ""
-statusClicks := ""
-BuildStatus()
-SetTimer KeepOnTop, 300
-
-F9::Start()
-F10::Stop("F10 pressed")
-F7::ToggleHits()
-F8::Sample()
+Overlay_Init("Snipe an Animal 2x", WinMatch, [
+    Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
+    Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
+    Map("id", "detect", "label", "Show detections", "default", "F7", "fn", ToggleHits, "show", true),
+    Map("id", "sample", "label", "Copy cursor color", "default", "F8", "fn", Sample, "show", false)])
+SetState("Clicks: 0")
+SetTimer KeepFramesOnTop, 300
 
 Start() {
     global running, lastSeen
     if running {
-        Note "already running (F10 stops)"
+        Note "already running (" Overlay_KeyOf("stop") " stops)"
         return
     }
     if !WinActive(WinMatch) {
@@ -79,7 +76,7 @@ Start() {
     lastSeen := A_TickCount
     SetTimer Tick, PollMs
     SetStatus(true)
-    Note "snipe 2x macro ON (F10 stops)"
+    Note "snipe 2x macro ON (" Overlay_KeyOf("stop") " stops)"
 }
 
 Tick() {
@@ -112,7 +109,7 @@ Tick() {
     }
     if ClickBubbleUntilGone() {
         clicks++
-        statusClicks.Text := "CLICKS: " clicks
+        SetState("Clicks: " clicks)
         Note "x2 bubble clicked and gone (" clicks " so far)"
     } else {
         Note "clicked, but the bubble is still there"
@@ -299,12 +296,7 @@ Sample() {
     Note text " (copied)"
 }
 
-Note(text) {
-    ToolTip text
-    SetTimer () => ToolTip(), -3000
-}
-
-; F7 turns on a purple frame around every bubble the script detects, shown for a moment. The frame is
+; The "show detections" key turns on a purple frame around every bubble the script detects, shown for a moment. The frame is
 ; drawn outside the bubble and is click-through, so it does not disturb detection or take focus.
 ToggleHits() {
     global showHits
@@ -346,49 +338,9 @@ MakeFrameEdge(x, y, w, h) {
     return g
 }
 
-; Small rounded status window in the top-right corner: click-through, never takes focus from the game.
-BuildStatus() {
-    global statusGui, statusOutline, statusText, statusClicks
-    ; Two stacked rounded windows: a neon purple one behind, and a dark one in front that is 1 px smaller
-    ; on every side, so the purple shows as a thin rounded outline.
-    radius := 14
-    statusOutline := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
-    statusOutline.BackColor := "BF00FF"
-
-    statusGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
-    statusGui.BackColor := "14141F"
-    statusGui.MarginX := 16
-    statusGui.MarginY := 10
-    statusGui.SetFont("s13 cBF00FF", "Segoe UI Symbol")
-    dot := statusGui.AddText("w20", Chr(0x25CF))
-    statusGui.SetFont("s11 bold cWhite", "Consolas")
-    statusText := statusGui.AddText("x+6 yp+2 w170", "")
-    statusGui.SetFont("s10 bold cB79CFF", "Consolas")
-    statusClicks := statusGui.AddText("xm y+6 w196", "CLICKS: 0")
-    statusGui.SetFont("s9 norm cB79CFF", "Consolas")
-    statusGui.AddText("xm y+8 w196", "F9   start`nF10  stop`nF7   show detections`nF8   copy cursor color")
-
-    statusGui.Show("NoActivate Hide AutoSize")
-    statusGui.GetPos(, , &width, &height)
-    x := A_ScreenWidth - width - 17
-    y := 16
-    statusOutline.Show("NoActivate x" (x - 1) " y" (y - 1) " w" (width + 2) " h" (height + 2))
-    WinSetRegion("0-0 W" (width + 2) " H" (height + 2) " R" radius "-" radius, "ahk_id " statusOutline.Hwnd)
-    statusGui.Show("NoActivate x" x " y" y)
-    WinSetRegion("0-0 W" width " H" height " R" (radius - 1) "-" (radius - 1), "ahk_id " statusGui.Hwnd)
-    SetStatus(false)
-}
-
-SetStatus(on) {
-    statusText.Text := on ? "STATUS: ON" : "STATUS: OFF"
-    statusText.SetFont(on ? "cLime" : "cRed")
-}
-
 ; Windows can push a window that is "always on top" below a newly opened game window.
-; Setting the flag again a few times a second brings the status window and the frames back up without taking focus.
-KeepOnTop() {
-    WinSetAlwaysOnTop true, "ahk_id " statusOutline.Hwnd
-    WinSetAlwaysOnTop true, "ahk_id " statusGui.Hwnd
+; Setting the flag again a few times a second brings the detection frames back up without taking focus.
+KeepFramesOnTop() {
     for g in boxGuis
         WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
 }
