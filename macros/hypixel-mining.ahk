@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.4
+; @version: v1.5
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -58,6 +58,7 @@ CenterHotMin   := 0.50          ; share of the crosshair box that must be mineab
 HotFrac        := 0.55          ; share of a 40 px cell that must match to count as a mineable cell
 MineTimeoutMs  := 12000         ; one block taking longer than this counts as stuck (out of reach or unbreakable)
 BedDoneMin     := 0.30          ; share of the crosshair box that is bedrock-gray = the block is mined away
+ApproachMaxMs  := 3000          ; longest walk toward a block that is still out of reach
 MineLostMs     := 900           ; nothing mineable and no bedrock under the crosshair for this long: give up on it
 ForwardTapMs   := [260, 650]    ; one walk forward when stuck or when nothing is around
 TurnCounts     := [180, 520]    ; mouse counts of one search turn; the angle depends on your sensitivity
@@ -239,6 +240,7 @@ MineCurrent() {
     lastBlock := t0
     bedHits := 0
     lastId := ""
+    lastNudge := t0
     while Ready() {
         Sleep Random(8, 16)
         if !(useReadout ? GrabReadout() : GrabScreen())
@@ -275,6 +277,10 @@ MineCurrent() {
         else if A_TickCount - lastBlock > MineLostMs {
             ReleaseMine()
             return
+        }
+        if A_TickCount - lastNudge > 2600 && A_TickCount - t0 > 2600 {
+            NudgeForward()
+            lastNudge := A_TickCount
         }
         if A_TickCount - t0 > MineTimeoutMs {
             ReleaseMine()
@@ -459,8 +465,8 @@ AimAt(target) {
         ex := target[1] - gW // 2 + Random(-6, 6)
         ey := target[2] - gH // 2 + Random(-6, 6)
         if Abs(ex) <= AimTolPx && Abs(ey) <= AimTolPx {
-            if useReadout && !WaitMineable(160)
-                MarkBad(target)
+            if useReadout
+                ArrivedCheck(target)
             return
         }
         gain := Random(AimGain[1], AimGain[2]) / 100
@@ -485,8 +491,53 @@ AimAt(target) {
             return
         target := again
     }
-    if useReadout && !WaitMineable(120)
-        MarkBad(target)
+    if useReadout
+        ArrivedCheck(target)
+}
+
+; The crosshair is on a target. With the readout on it must name one of our blocks. If the readout is empty
+; while the colors say there is a block right there, the block is out of reach (the readout and the pickaxe
+; both only work within reach): walk toward it. Anything else is a spot to leave alone.
+ArrivedCheck(target) {
+    if WaitMineable(160)
+        return true
+    if GrabScreen() && ReadTargetedBlock() = "" && CenterHotFrac() >= CenterHotMin && Approach()
+        return true
+    MarkBad(target)
+    return false
+}
+
+; Walks forward while the crosshair stays on the block, until the readout shows a block (it is in reach now).
+Approach() {
+    global wDown
+    SetState("APPROACHING")
+    Send "{w down}"
+    wDown := true
+    t0 := A_TickCount
+    id := ""
+    while Ready() && A_TickCount - t0 < ApproachMaxMs {
+        Sleep 10
+        if GrabReadout() {
+            id := ReadTargetedBlock()
+            if id != ""
+                break
+        }
+    }
+    Send "{w up}"
+    wDown := false
+    Sleep Random(30, 70)
+    return IsWantedId(id)
+}
+
+; A short step forward while the mining click stays held: for a block that is slow to break because it is just
+; out of reach.
+NudgeForward() {
+    global wDown
+    Send "{w down}"
+    wDown := true
+    Sleep Random(130, 220)
+    Send "{w up}"
+    wDown := false
 }
 
 ; Polls the readout (only the top-left corner is grabbed, so this is fast) until it shows one of our blocks.
