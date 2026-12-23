@@ -15,6 +15,7 @@
 ; exe carries the launcher, all macros, their pictures and the AutoHotkey interpreter inside it.
 #Include *i EmbeddedMacros.ahk
 ;@Ahk2Exe-SetName Wrench Macros
+;@Ahk2Exe-SetMainIcon ui\wrench.ico
 ;@Ahk2Exe-SetDescription Wrench Macros launcher
 
 ; ---- Updates -------------------------------------------------------------------------------
@@ -22,7 +23,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.1"
+AppVersion    := "1.0.2"
 UpdateBaseUrl := "https://github.com/MyUsernameIsStar/Star-Macro/releases/latest/download"
 ; ---------------------------------------------------------------------------------------------
 
@@ -41,7 +42,11 @@ MaxCols       := 3
 
 AhkExe := A_AhkPath
 MacroDir := A_ScriptDir "\macros"
+UiDir := A_ScriptDir "\ui"
 updateBtn := ""
+artMode := false
+updW := 0
+updH := 0
 if A_IsCompiled {
     ; The exe unpacks its macros and an AutoHotkey interpreter to a temp folder on every start.
     EmbedDir := A_Temp "\WrenchMacros"
@@ -53,6 +58,7 @@ if A_IsCompiled {
     }
     AhkExe := EmbedDir "\AutoHotkey64.exe"
     MacroDir := EmbedDir "\macros"
+    UiDir := EmbedDir "\ui"
 }
 macros := []
 mainGui := ""
@@ -63,7 +69,11 @@ if macros.Length = 0 {
     MsgBox "No macros found. Put your .ahk macro scripts into:`n`n" MacroDir, "Wrench Macros", 0x30
     ExitApp
 }
-BuildWindow()
+; With the pictures from tools\make_ui.py present, the window is the drawn one; otherwise the plain native one.
+if FileExist(UiDir "\layout.ini")
+    BuildArtWindow()
+else
+    BuildWindow()
 OnExit(Cleanup)
 SetTimer Refresh, 500
 SetTimer CheckUpdateQuietly, -800
@@ -151,6 +161,79 @@ BuildWindow() {
     try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", mainGui.Hwnd, "int", 34, "int*", 0xFF00BF, "int", 4)
 }
 
+BuildArtWindow() {
+    global mainGui, macros, updateBtn, artMode, updW, updH, UiDir
+    lay := UiDir "\layout.ini"
+    winW := Integer(IniRead(lay, "window", "w"))
+    winH := Integer(IniRead(lay, "window", "h"))
+    count := Integer(IniRead(lay, "window", "count", "0"))
+    artMode := true
+
+    mainGui := Gui("-MaximizeBox", "Wrench Macros")
+    mainGui.BackColor := "0A0A0F"
+    mainGui.MarginX := 0
+    mainGui.MarginY := 0
+    mainGui.OnEvent("Close", (*) => ExitApp())
+    mainGui.AddPicture("x0 y0 w" winW " h" winH, UiDir "\ui.png")
+
+    byFile := Map()
+    for m in macros
+        byFile[m["file"]] := m
+    Loop count {
+        sec := "macro" A_Index
+        file := IniRead(lay, sec, "file", "")
+        if !byFile.Has(file)
+            continue
+        m := byFile[file]
+        m["pics"] := []
+        AddStatePic(m, lay, sec, "btn", "btn_open.png", "btn_close.png", true)
+        AddStatePic(m, lay, sec, "hero", "hero_open.png", "hero_close.png", true)
+        AddStatePic(m, lay, sec, "pill", "pill_ready_" A_Index ".png", "pill_loaded_" A_Index ".png", false)
+    }
+
+    parts := StrSplit(IniRead(lay, "update", "rect"), ",")
+    updW := Integer(parts[3])
+    updH := Integer(parts[4])
+    updateBtn := mainGui.AddPicture("x" parts[1] " y" parts[2] " w" updW " h" updH, UiDir "\upd_idle.png")
+    updateBtn.OnEvent("Click", (*) => DoUpdate())
+
+    mainGui.Show("w" winW " h" winH)
+    StyleTitleBar(mainGui, 0x0F0A0A)
+}
+
+; One clickable (or plain) picture that swaps between two images when the macro starts or stops.
+AddStatePic(m, lay, sec, key, offFile, onFile, clickable) {
+    global mainGui, UiDir
+    rect := IniRead(lay, sec, key, "")
+    if rect = ""
+        return
+    p := StrSplit(rect, ",")
+    ctl := mainGui.AddPicture("x" p[1] " y" p[2] " w" p[3] " h" p[4], UiDir "\" offFile)
+    if clickable
+        ctl.OnEvent("Click", (*) => Toggle(m))
+    m["pics"].Push(Map("ctl", ctl, "off", UiDir "\" offFile, "on", UiDir "\" onFile, "w", Integer(p[3]), "h", Integer(p[4])))
+}
+
+; Dark title bar with a purple border; Windows 11 only, harmless where unsupported.
+StyleTitleBar(g, captionBgr) {
+    try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 20, "int*", 1, "int", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 35, "int*", captionBgr, "int", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 36, "int*", 0xFFFFFF, "int", 4)
+    try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 34, "int*", 0xFF00BF, "int", 4)
+}
+
+SetUpdateAvailable(ver) {
+    global updateBtn, artMode, UiDir, updW, updH, Accent
+    if artMode {
+        updateBtn.Value := UiDir "\upd_new.png"
+        updateBtn.Move(, , updW, updH)
+    } else {
+        updateBtn.Text := "Update to v" ver
+        updateBtn.Opt("Background" Accent)
+        updateBtn.Redraw()
+    }
+}
+
 MakeCard(m, x, y) {
     global mainGui, CardW, CardH, CardColor, SubColor, Accent
     g := mainGui
@@ -235,6 +318,13 @@ Refresh() {
 SetCardState(m, alive) {
     global Accent, SubColor
     m["running"] := alive
+    if m.Has("pics") {
+        for p in m["pics"] {
+            p["ctl"].Value := alive ? p["on"] : p["off"]
+            p["ctl"].Move(, , p["w"], p["h"])
+        }
+        return
+    }
     m["btn"].Text := alive ? "Close" : "Open"
     m["btn"].Opt("Background" (alive ? "2C2C3A" : Accent))
     m["btn"].Redraw()
@@ -275,9 +365,7 @@ CheckUpdateQuietly() {
     try {
         FetchLatest(&ver, &hash)
         if VerCompare(ver, AppVersion) > 0 {
-            updateBtn.Text := "Update to v" ver
-            updateBtn.Opt("Background" Accent)
-            updateBtn.Redraw()
+            SetUpdateAvailable(ver)
         }
     }
 }
