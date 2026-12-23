@@ -3,6 +3,7 @@
 ; (mc_state.txt); this file turns that into aiming, mining and walking.
 ; Needs modlink.ahk and blocks.ahk, plus the macro's Ready(), PressMine(), ReleaseMine(), HumanMove(), MouseRel(),
 ; WalkForward(), SearchTurn(), TakeBreak(), Approach(), NudgeForward(), IsWantedId(), SetState(), Note().
+ModReach := 5.0         ; blocks closer than this (eye to block, in blocks) count as within reach
 CountsPerDeg := 0       ; mouse counts for one degree of view turn, measured by ModCalibrate()
 
 ; Degrees from the current view to the point (wx, wy, wz): [turn right, look down]; negative is left and up.
@@ -117,17 +118,32 @@ ModLoop() {
     ReleaseAll()
 }
 
-; The nearest mineable block with a free face toward you (green on the overlay); random between the two nearest.
+; The mineable block (green on the overlay) that needs the smallest turn from where the crosshair is now, so the view
+; moves as little as possible. Blocks within reach come first; only when none is, the nearest one farther away.
+; Now and then (25 %) the second-best is taken instead when it is almost as close to the crosshair.
 ModTarget() {
-    pool := []
+    global RadPerDeg, ModReach
+    cam := BlocksCamera()
+    if !IsObject(cam)
+        return ""
+    yaw := cam["yaw"] * RadPerDeg
+    pit := cam["pitch"] * RadPerDeg
+    fx := -Sin(yaw) * Cos(pit), fy := -Sin(pit), fz := Cos(yaw) * Cos(pit)
+    best := []
     for row in BlocksList {
-        if row[1] = "G" && !BlockIsBad(row) {
-            pool.Push(row)
-            if pool.Length >= 2
-                break
-        }
+        if row[1] != "G" || BlockIsBad(row)
+            continue
+        dx := row[7] - cam["x"], dy := row[8] - cam["y"], dz := row[9] - cam["z"]
+        len := Sqrt(dx * dx + dy * dy + dz * dz)
+        if len < 0.05
+            continue
+        ang := ACos(Max(-1, Min(1, (dx * fx + dy * fy + dz * fz) / len))) / RadPerDeg
+        InsertNearest(best, [len <= ModReach ? ang : 1000 + len, row])
     }
-    return pool.Length ? pool[Random(1, pool.Length)] : ""
+    if best.Length = 0
+        return ""
+    pick := (best.Length >= 2 && best[2][1] < best[1][1] + 8 && Random(1, 100) <= 25) ? best[2] : best[1]
+    return pick[2]
 }
 
 ; Turns the view until the crosshair is on the middle of the block's free face (angles from the mod, one smooth
