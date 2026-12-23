@@ -11,6 +11,12 @@ ModMoveMaxMs := 220
 ModSettleMs := [55, 80]
 ; Small mouse swirls now and then while mining and after a turn, like a hand that never lies perfectly still: the mouse
 ; goes around a little circle (radius in counts, so only a degree or two of view) and ends where it began.
+; The path of a turn is not a straight smooth line: it bends to one side, wobbles like an S, speeds up and slows down a
+; little, shakes slightly, and about half the time stops just short, pauses a moment and finishes with a short slow
+; move, like a hand that flicks and then fine-tunes.
+ModPathBend := 90           ; sideways bend, up to this many thousandths of the distance
+ModPathWobble := [15, 45]   ; S wobble, thousandths of the distance
+ModPathFinishChance := 50   ; percent of turns that end with a short fine-tune move
 ModSwirlEveryMs := [600, 2000]
 ModSwirlRadius := [1.5, 3.5]
 ModReach := 5.0         ; blocks closer than this (eye to block, in blocks) count as within reach
@@ -41,8 +47,63 @@ ModTurnBy(dyaw, dpit, gain := 1.0) {
     dist := Sqrt(mx * mx + my * my)
     if dist < 1
         return
-    ; one smooth move, no extra overshoot-and-correct (the check afterwards does the correcting)
-    MoveCurve(mx, my, Min(ModMoveMaxMs, (ModMoveBaseMs + dist * ModMovePerCount) * Random(90, 112) / 100))
+    ms := Min(ModMoveMaxMs, (ModMoveBaseMs + dist * ModMovePerCount) * Random(90, 112) / 100)
+    if dist > 60 && Random(1, 100) <= ModPathFinishChance {
+        k := Random(920, 975) / 1000
+        ModPath(mx * k, my * k, ms * 0.9)
+        Sleep Random(12, 32)
+        ModPath(mx - Round(mx * k), my - Round(my * k), Random(35, 70))
+        return
+    }
+    ModPath(mx, my, ms)
+}
+
+; One mouse move of (dx, dy) counts in ms milliseconds with a hand-made look. It always ends exactly at (dx, dy).
+ModPath(dx, dy, ms) {
+    global running, qpcFreq, ModPathBend, ModPathWobble
+    dist := Sqrt(dx * dx + dy * dy)
+    if dist < 1
+        return
+    px := -dy / dist
+    py := dx / dist
+    bend := dist * Random(-ModPathBend, ModPathBend) / 1000
+    wob := dist * Random(ModPathWobble[1], ModPathWobble[2]) / 1000 * (Random(0, 1) ? 1 : -1)
+    wobF := Random(10, 20) / 10
+    ph := Random(0, 628) / 100
+    tremor := Min(1.4, 0.4 + dist / 250)
+    nx := 0, ny := 0
+    t0 := QpcNow()
+    sentX := 0, sentY := 0, n := 0
+    Loop {
+        if !running
+            return
+        t := Min(1, (QpcNow() - t0) * 1000 / qpcFreq / ms)
+        ; speed that varies a little along the way (still always forward), then the usual smooth start and stop
+        tw := Max(0, Min(1, t + 0.05 * Sin(6.283185307179586 * 1.7 * t + ph) * Sin(3.141592653589793 * t)))
+        s := tw * tw * tw * (10 - 15 * tw + 6 * tw * tw)
+        fade := Sin(3.141592653589793 * s)
+        arc := 4 * s * (1 - s) * bend + Sin(6.283185307179586 * wobF * s) * wob * fade
+        if Mod(n, 8) = 0 {
+            nx := Random(-100, 100) / 100 * tremor
+            ny := Random(-100, 100) / 100 * tremor
+        }
+        n++
+        if t >= 1 {
+            tx := Round(dx)
+            ty := Round(dy)
+        } else {
+            tx := Round(dx * s + px * arc + nx * fade)
+            ty := Round(dy * s + py * arc + ny * fade)
+        }
+        if tx != sentX || ty != sentY {
+            MouseRel(tx - sentX, ty - sentY)
+            sentX := tx
+            sentY := ty
+        }
+        if t >= 1
+            break
+        Sleep 1
+    }
 }
 
 ; Turns the view right by a known number of counts and reads by how many degrees it turned, then turns back.
