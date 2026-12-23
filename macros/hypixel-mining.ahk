@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds Dwarven Mines blocks by color, aims with human-like mouse moves, mines and walks on.
-; @version: v0.1
+; @version: v0.2
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -28,6 +28,14 @@ BaseBlocks := Map(
 BlockOn := Map("cyan_terracotta", true, "dark_prismarine", true, "prismarine", true
     , "prismarine_bricks", true, "light_blue_wool", true, "gray_wool", true)
 ColorTol := 11                  ; how far a pixel may be from a palette color (RGB distance); lower = stricter
+; A mined block turns into bedrock, which cannot be mined. Bedrock and plain stone are recognized by their
+; light, colorless gray: brightness between BedrockMin and BedrockMax, and the three color channels within
+; BedrockSpread of each other. Measured on your bedrock screenshot: about 57 % of its pixels fit this, while
+; none of the pixels around the crosshair on your six mineable blocks do (gray_wool tops out near 60).
+BedrockMin       := 68
+BedrockMax       := 200
+BedrockSpread    := 16
+BedrockMaxShare  := 0.12        ; a box or cell with more bedrock-gray than this does not count as mineable
 ; ------------------------------------------------------------------------------------------
 
 ; ---- Screen layout, measured on your 1920x1080 screenshots (scaled for other sizes) ------
@@ -80,12 +88,14 @@ gDcScreen := 0
 gDcMem := 0
 gBitmap := 0
 gLut := Buffer(32768, 0)
+gBedLut := Buffer(32768, 0)
 InitGrab()
 ScaleLayout()
 DirCreate A_AppData "\WrenchMacros"
 IniFile := A_AppData "\WrenchMacros\mining.ini"
 learned := []
 LoadSettings()
+BuildBedrockLut()
 BuildLut()
 DllCall("winmm\timeBeginPeriod", "UInt", 1)
 OnExit(Cleanup)
@@ -459,6 +469,25 @@ BuildLut() {
     }
 }
 
+; Same table layout as the palette table: 1 = light colorless gray (bedrock or stone).
+BuildBedrockLut() {
+    global gBedLut
+    Loop 32 {
+        r := (A_Index - 1) * 8 + 4
+        ri := A_Index - 1
+        Loop 32 {
+            g := (A_Index - 1) * 8 + 4
+            gi := A_Index - 1
+            Loop 32 {
+                b := (A_Index - 1) * 8 + 4
+                hi := Max(r, g, b)
+                if hi >= BedrockMin && hi <= BedrockMax && hi - Min(r, g, b) <= BedrockSpread
+                    NumPut("UChar", 1, gBedLut, (ri << 10) | (gi << 5) | (A_Index - 1))
+            }
+        }
+    }
+}
+
 AllColors() {
     list := []
     for name, cols in BaseBlocks {
@@ -474,13 +503,15 @@ AllColors() {
 PaletteCount() => AllColors().Length
 
 IsHot(v) => NumGet(gLut, (((v >> 19) & 31) << 10) | (((v >> 11) & 31) << 5) | ((v >> 3) & 31), "UChar")
+IsBed(v) => NumGet(gBedLut, (((v >> 19) & 31) << 10) | (((v >> 11) & 31) << 5) | ((v >> 3) & 31), "UChar")
 
-; Share of the crosshair box that is mineable. The few pixels right at the crosshair are skipped.
+; Share of the crosshair box that is mineable (0 when it is mostly bedrock-gray). The few pixels right at the crosshair are skipped.
 CenterHotFrac() {
     cx := gW // 2
     cy := gH // 2
     total := 0
     hits := 0
+    bed := 0
     y := cy - CenterHalf
     while y <= cy + CenterHalf {
         row := y * gW * 4
@@ -488,14 +519,19 @@ CenterHotFrac() {
         while x <= cx + CenterHalf {
             if Abs(x - cx) > 8 || Abs(y - cy) > 8 {
                 total++
-                if IsHot(NumGet(gBits, row + x * 4, "UInt"))
+                px := NumGet(gBits, row + x * 4, "UInt")
+                if IsHot(px)
                     hits++
+                if IsBed(px)
+                    bed++
             }
             x += CenterStep
         }
         y += CenterStep
     }
-    return total ? hits / total : 0
+    if !total || bed / total >= BedrockMaxShare
+        return 0
+    return hits / total
 }
 
 ; Finds the mineable 40x40 cell nearest to the crosshair that is at least minDist pixels away from it.
@@ -504,6 +540,7 @@ FindTarget(minDist) {
     global hotCells
     cell := ScanStep * CellSamples
     need := Ceil(HotFrac * CellSamples * CellSamples)
+    bedMax := Floor(BedrockMaxShare * CellSamples * CellSamples)
     cx := gW // 2
     cy := gH // 2
     best := []
@@ -513,18 +550,22 @@ FindTarget(minDist) {
         while x + cell <= scanR {
             if !InExcluded(x, y, cell) {
                 hits := 0
+                bed := 0
                 yy := y
                 Loop CellSamples {
                     row := yy * gW * 4
                     xx := x
                     Loop CellSamples {
-                        if IsHot(NumGet(gBits, row + xx * 4, "UInt"))
+                        px := NumGet(gBits, row + xx * 4, "UInt")
+                        if IsHot(px)
                             hits++
+                        if IsBed(px)
+                            bed++
                         xx += ScanStep
                     }
                     yy += ScanStep
                 }
-                if hits >= need {
+                if hits >= need && bed <= bedMax {
                     mx := x + cell // 2
                     my := y + cell // 2
                     d := Sqrt((mx - cx) ** 2 + (my - cy) ** 2)
