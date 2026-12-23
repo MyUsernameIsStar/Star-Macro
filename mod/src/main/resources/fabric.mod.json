@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "wrench_blockprobe",
+  "version": "${version}",
+  "name": "Wrench BlockProbe",
+  "description": "Read-only. Writes the block under the crosshair (also beyond reach) to a small text file.",
+  "authors": ["Star"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.wrench.blockprobe.BlockProbe"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.0",
+    "minecraft": "26.2",
+    "fabric-api": "*"
+  }
+}

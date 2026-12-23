@@ -4,12 +4,13 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.5
+; @version: v1.6
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
 #Include "%A_ScriptDir%\lib\overlay.ahk"
 #Include "%A_ScriptDir%\lib\blockreader.ahk"
+#Include "%A_ScriptDir%\lib\modlink.ahk"
 CoordMode "Mouse", "Screen"
 
 ; ---- Which blocks count --------------------------------------------------------------------
@@ -88,6 +89,7 @@ hotCells := []
 lastTarget := []
 debugDone := 0
 useReadout := false
+useMod := false
 badSpots := []
 emptyReads := 0
 calibrated := 0
@@ -128,7 +130,7 @@ Overlay_Init("Mithril Mining", WinMatch, [
 SetTimer KeepFramesOnTop, 300
 
 Start() {
-    global running, mined, stuckCount, searchFails, startTick, nextBreakAt, useReadout
+    global running, mined, stuckCount, searchFails, startTick, nextBreakAt, useReadout, useMod
     if running {
         Note "already running (" Overlay_KeyOf("stop") " stops)"
         return
@@ -151,6 +153,9 @@ Start() {
     ; reliable than judging colors; the colors are only a fallback and a way to find blocks in the picture.
     if GrabScreen()
         useReadout := ReadTargetedBlock() != "" || debugDone = 1
+    ; With the BlockProbe mod installed, blocks beyond reach are known exactly (name and distance).
+    useMod := IsObject(ModRead())
+    Note useMod ? "BlockProbe mod found" : "no BlockProbe mod, using the screen only"
     if !calibrated && !CalibrateAim()
         Note "aim calibration did not work, using CountsPerPixel " CountsPerPixel
     mined := 0
@@ -501,6 +506,11 @@ AimAt(target) {
 ArrivedCheck(target) {
     if WaitMineable(160)
         return true
+    if useMod {
+        b := ModBlock()
+        if IsObject(b) && IsWantedId(b["id"]) && !b["inreach"] && Approach()
+            return true
+    }
     if GrabScreen() && ReadTargetedBlock() = "" && CenterHotFrac() >= CenterHotMin && Approach()
         return true
     MarkBad(target)
@@ -517,6 +527,15 @@ Approach() {
     id := ""
     while Ready() && A_TickCount - t0 < ApproachMaxMs {
         Sleep 10
+        if useMod {
+            b := ModBlock()
+            if IsObject(b) {
+                id := b["id"]
+                if !IsWantedId(id) || b["inreach"]
+                    break
+                continue
+            }
+        }
         if GrabReadout() {
             id := ReadTargetedBlock()
             if id != ""
@@ -526,6 +545,8 @@ Approach() {
     Send "{w up}"
     wDown := false
     Sleep Random(30, 70)
+    if useMod && IsObject(b := ModBlock())
+        return IsWantedId(b["id"]) && b["inreach"]
     return IsWantedId(id)
 }
 
