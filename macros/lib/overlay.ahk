@@ -13,7 +13,7 @@ ov_title := ""
 ov_win := ""
 ov_actions := []
 ov_ini := ""
-ov_outline := ""
+ov_capturing := false
 ov_card := ""
 ov_pill := ""
 ov_stateCtl := ""
@@ -39,6 +39,7 @@ Overlay_Init(title, winMatch, actions) {
     }
     try A_TrayMenu.Add("Change hotkeys...", (*) => Overlay_Settings())
     Hotkey "^!k", (*) => Overlay_Settings()
+    OnMessage 0x201, Overlay_Drag
     Overlay_Build()
     SetTimer Overlay_KeepOnTop, 300
 }
@@ -48,7 +49,7 @@ Overlay_MakeCb(fn) {
 }
 
 ; The keys only react while the game window is active, so a key like R or 4 still works everywhere else.
-Overlay_GameActive(*) => WinActive(ov_win)
+Overlay_GameActive(*) => !ov_capturing && (WinActive(ov_win) || (IsObject(ov_card) && WinActive("ahk_id " ov_card.Hwnd)))
 
 Overlay_Bind(a) {
     if a["key"] = ""
@@ -98,51 +99,102 @@ Overlay_KeyLabel(key) {
     return out (StrLen(key) = 1 ? StrUpper(key) : key)
 }
 
-; ---- The overlay: a small card in the top-right corner, click-through, never takes focus -----
+; ---- The overlay: a small card in the top-right corner -----------------------------------------
+; Drag it by any empty spot. Click a key box, then press the key you want for that action (Esc cancels).
 
 Overlay_Build() {
-    global ov_outline, ov_card, ov_pill, ov_stateCtl
-    for g in [ov_outline, ov_card] {
-        if IsObject(g)
-            try g.Destroy()
-    }
-    radius := 16
-    ov_outline := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
-    ov_outline.BackColor := "BF00FF"
-
-    ov_card := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
+    global ov_card, ov_pill, ov_stateCtl, ov_capturing
+    if IsObject(ov_card)
+        try ov_card.Destroy()
+    ov_capturing := false
+    cw := 264
+    ov_card := Gui("+AlwaysOnTop -Caption +ToolWindow", "Wrench Macros overlay")
     ov_card.BackColor := "12121A"
     ov_card.MarginX := 16
     ov_card.MarginY := 14
+    inner := cw - 32
     ov_card.SetFont("s8 bold c9D7BFF", "Segoe UI")
-    ov_card.AddText("w232", "W R E N C H    M A C R O S")
-    ov_card.SetFont("s13 bold cFFFFFF", "Segoe UI")
-    ov_card.AddText("xm y+2 w150 h28 +0x200", ov_title)
+    ov_card.AddText("w" inner " Background12121A", "W R E N C H    M A C R O S")
+    ov_card.SetFont("s14 bold cFFFFFF", "Segoe UI")
+    ov_card.AddText("xm y+4 w" (inner - 84) " h30 +0x200 Background12121A", ov_title)
     ov_card.SetFont("s9 bold cFF6B7A", "Segoe UI")
-    ov_pill := ov_card.AddText("x+10 yp+2 w72 h24 Center +0x200 Background3F1D24", "OFF")
-    ov_card.SetFont("s9 norm cC9C2E8", "Segoe UI")
-    ov_stateCtl := ov_card.AddText("xm y+8 w232 h18", ov_stateText = "" ? "Idle" : ov_stateText)
-    ov_card.AddText("xm y+8 w232 h1 Background2A2540")
+    ov_pill := ov_card.AddText("x+8 yp+3 w76 h24 Center +0x200 Background3F1D24", "OFF")
+    ov_card.SetFont("s9 norm cA9A3C9", "Segoe UI")
+    ov_stateCtl := ov_card.AddText("xm y+6 w" inner " h18 Background12121A", ov_stateText = "" ? "Idle" : ov_stateText)
     for a in ov_actions {
         if !a["show"]
             continue
-        ov_card.SetFont("s9 bold cE9D5FF", "Consolas")
-        ov_card.AddText("xm y+8 w92 h26 Center +0x200 Background2A2245", a["key"] = "" ? "-" : Overlay_KeyLabel(a["key"]))
-        ov_card.SetFont("s10 norm cD6D0F0", "Segoe UI")
-        ov_card.AddText("x+12 yp w128 h26 +0x200", a["label"])
+        ov_card.AddText("xm y+8 w" inner " h1 Background26223A")
+        ov_card.SetFont("s10 norm cE8E8F0", "Segoe UI")
+        ov_card.AddText("xm y+8 w" (inner - 96) " h34 +0x200 Background12121A", a["label"])
+        ov_card.SetFont("s10 bold c4ADE80", "Segoe UI")
+        a["ctl"] := ov_card.AddText("x+8 yp w88 h34 Center +0x200 Background1E2A24", Overlay_KeyLabel(a["key"]))
+        a["ctl"].OnEvent("Click", Overlay_CaptureCb(a))
     }
+    ov_card.AddText("xm y+10 w" inner " h1 Background26223A")
     ov_card.SetFont("s8 norm c6E6890", "Segoe UI")
-    ov_card.AddText("xm y+12 w232", "Ctrl+Alt+K    change hotkeys")
+    more := ov_card.AddText("xm y+8 w" inner " h16 Background12121A", "Click a key box to change it.   More keys...")
+    more.OnEvent("Click", (*) => Overlay_Settings())
 
     ov_card.Show("NoActivate Hide AutoSize")
     ov_card.GetPos(, , &width, &height)
-    x := A_ScreenWidth - width - 17
-    y := 16
-    ov_outline.Show("NoActivate x" (x - 1) " y" (y - 1) " w" (width + 2) " h" (height + 2))
-    WinSetRegion("0-0 W" (width + 2) " H" (height + 2) " R" radius "-" radius, "ahk_id " ov_outline.Hwnd)
-    ov_card.Show("NoActivate x" x " y" y)
-    WinSetRegion("0-0 W" width " H" height " R" (radius - 1) "-" (radius - 1), "ahk_id " ov_card.Hwnd)
+    ov_card.Show("NoActivate x" (A_ScreenWidth - width - 17) " y16")
+    WinSetRegion("0-0 W" width " H" height " R22-22", "ahk_id " ov_card.Hwnd)
     Overlay_ApplyStatus()
+}
+
+Overlay_CaptureCb(a) {
+    return (*) => Overlay_Capture(a)
+}
+
+; Waits for one key (with Ctrl/Alt/Shift/Win if held) and gives it to the action. The keys of the macro are off
+; while waiting, so pressing the old key does not start anything.
+Overlay_Capture(a) {
+    global ov_capturing
+    if ov_capturing
+        return
+    ov_capturing := true
+    a["ctl"].Text := "press a key"
+    a["ctl"].SetFont("cFFD166")
+    ih := InputHook("T10")
+    ih.KeyOpt("{All}", "E")
+    ih.KeyOpt("{LCtrl}{RCtrl}{LAlt}{RAlt}{LShift}{RShift}{LWin}{RWin}", "-E")
+    ih.Start()
+    ih.Wait()
+    key := ""
+    if ih.EndReason = "EndKey" && ih.EndKey != "Escape" {
+        mods := ih.EndMods
+        key := (InStr(mods, "^") ? "^" : "") (InStr(mods, "!") ? "!" : "") (InStr(mods, "+") ? "+" : "") (InStr(mods, "#") ? "#" : "") ih.EndKey
+    }
+    ov_capturing := false
+    if key != "" {
+        for other in ov_actions {
+            if other != a && StrLower(other["key"]) = StrLower(key) {
+                Note(Overlay_KeyLabel(key) " is already used for " other["label"])
+                key := ""
+                break
+            }
+        }
+    }
+    if key != "" {
+        old := a["key"]
+        Overlay_Unbind(a)
+        a["key"] := key
+        if !Overlay_Bind(a) {
+            a["key"] := old
+            Overlay_Bind(a)
+            Note("that key can not be used")
+        } else
+            IniWrite key, ov_ini, ov_title, a["id"]
+    }
+    a["ctl"].Text := Overlay_KeyLabel(a["key"])
+    a["ctl"].SetFont("c4ADE80")
+    try WinActivate ov_win
+}
+
+Overlay_Drag(wParam, lParam, msg, hwnd) {
+    if IsObject(ov_card) && hwnd = ov_card.Hwnd
+        PostMessage 0xA1, 2, , , "ahk_id " hwnd
 }
 
 Overlay_ApplyStatus() {
@@ -175,10 +227,8 @@ Note(text) {
 
 ; Windows can push a window that is "always on top" below a newly opened game window.
 Overlay_KeepOnTop() {
-    for g in [ov_outline, ov_card] {
-        if IsObject(g)
-            try WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
-    }
+    if IsObject(ov_card)
+        try WinSetAlwaysOnTop true, "ahk_id " ov_card.Hwnd
 }
 
 ; ---- Hotkey settings window ---------------------------------------------------------------------
