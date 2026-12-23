@@ -20,6 +20,7 @@ ModPathFinishChance := 50   ; percent of turns that end with a short fine-tune m
 ModSwirlEveryMs := [600, 2000]
 ModSwirlRadius := [1.5, 3.5]
 ModReach := 5.0         ; blocks closer than this (eye to block, in blocks) count as within reach
+ModNextKey := ""        ; "x,y,z" of the block the macro goes to next; the overlay draws a line to it
 CountsPerDeg := 0       ; mouse counts for one degree of view turn, measured by ModCalibrate()
 
 ; Degrees from the current view to the point (wx, wy, wz): [turn right, look down]; negative is left and up.
@@ -149,7 +150,7 @@ ModCalibrate() {
 ; ---------------------------------------------------------------- the loop
 
 ModLoop() {
-    global running, searchFails, nextBreakAt, stale
+    global running, searchFails, nextBreakAt, stale, ModNextKey
     stale := 0
     while running {
         if !WinActive(WinMatch) {
@@ -182,21 +183,41 @@ ModLoop() {
             ModMine(cb)
             continue
         }
-        row := ModTarget()
+        row := ModFindRow(ModNextKey)
+        if !IsObject(row) || BlockIsBad(row)
+            row := ModTarget()
         if !IsObject(row) {
+            ModNextKey := ""
             ModExplore()
             continue
         }
+        ModNextKey := ModRowKey(row)
         searchFails := 0
         ModAim(row)
     }
+    ModNextKey := ""
     ReleaseAll()
+}
+
+ModRowKey(row) {
+    return row[2] "," row[3] "," row[4]
+}
+
+; The scan row for "x,y,z", or "" when that block is not (or no longer) a green one in the list.
+ModFindRow(key) {
+    if key = ""
+        return ""
+    for row in BlocksList {
+        if row[1] = "G" && ModRowKey(row) = key
+            return row
+    }
+    return ""
 }
 
 ; The mineable block (green on the overlay) that needs the smallest turn from where the crosshair is now, so the view
 ; moves as little as possible. Blocks within reach come first; only when none is, the nearest one farther away.
 ; Now and then (25 %) the second-best is taken instead when it is almost as close to the crosshair.
-ModTarget() {
+ModTarget(exclude := "", pickRandom := true) {
     global RadPerDeg, ModReach
     cam := BlocksCamera()
     if !IsObject(cam)
@@ -206,7 +227,7 @@ ModTarget() {
     fx := -Sin(yaw) * Cos(pit), fy := -Sin(pit), fz := Cos(yaw) * Cos(pit)
     best := []
     for row in BlocksList {
-        if row[1] != "G" || BlockIsBad(row)
+        if row[1] != "G" || BlockIsBad(row) || ModRowKey(row) = exclude
             continue
         dx := row[7] - cam["x"], dy := row[8] - cam["y"], dz := row[9] - cam["z"]
         len := Sqrt(dx * dx + dy * dy + dz * dz)
@@ -217,7 +238,7 @@ ModTarget() {
     }
     if best.Length = 0
         return ""
-    pick := (best.Length >= 2 && best[2][1] < best[1][1] + 8 && Random(1, 100) <= 25) ? best[2] : best[1]
+    pick := (pickRandom && best.Length >= 2 && best[2][1] < best[1][1] + 8 && Random(1, 100) <= 25) ? best[2] : best[1]
     return pick[2]
 }
 
@@ -275,7 +296,7 @@ ModAim(row) {
 ; The crosshair should be on a mineable block now. Out of reach: walk toward it. On something else (a block in the
 ; way): leave this one alone for a while.
 ModArrived(row) {
-    global badBlocks
+    global badBlocks, ModNextKey
     cb := ModBlock()
     if IsObject(cb) && IsWantedId(cb["id"]) {
         if Random(1, 100) <= 35
@@ -284,15 +305,19 @@ ModArrived(row) {
             return true
     }
     badBlocks[row[2] "," row[3] "," row[4]] := A_TickCount
+    ModNextKey := ""
     return false
 }
 
 ; Holds the mining click until the crosshair block changes: the block turns into bedrock, or something else is
 ; under the crosshair. The click stays held the whole time so the break progress is not reset.
 ModMine(cb) {
-    global mined, stuckCount, badBlocks
+    global mined, stuckCount, badBlocks, ModNextKey
     x := cb["x"], y := cb["y"], z := cb["z"]
     key := x "," y "," z
+    ; plan the next block now, so the overlay can show where the view goes after this one
+    nxt := ModTarget(key)
+    ModNextKey := IsObject(nxt) ? ModRowKey(nxt) : ""
     SetState("MINING  " StrReplace(cb["id"], "_", " ") "  |  " mined)
     PressMine()
     t0 := A_TickCount
