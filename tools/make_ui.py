@@ -438,6 +438,22 @@ def label_color(hex_color):
     return mix(base, WHITE, 0.55) if sum(base) < 600 else base
 
 
+def game_look(gname, ms):
+    """Poster look for a game: macros/<slug>.game.png on a gradient in the color from macros/games.ini."""
+    import configparser
+    look = dict(ms[0])
+    look["name"] = gname
+    logo = MACRO_DIR / f"{slug(gname)}.game.png"
+    if logo.exists():
+        look["logo"] = str(logo)
+        look["image"] = None
+    cp = configparser.ConfigParser()
+    cp.read(MACRO_DIR / "games.ini", encoding="utf-8")
+    if cp.has_section(gname) and cp.has_option(gname, "color"):
+        look["color"] = cp.get(gname, "color")
+    return look
+
+
 def build():
     macros = read_macros()
     if not macros:
@@ -465,7 +481,7 @@ def build():
     text(img, win_w / 2, 144, "Your macros are sorted by game. Choose one to see its macros.", "Regular", 13, SUB, "mm")
     game_cards = []
     for (gname, ms), (x, y) in zip(game_list, card_positions(ng, win_w, CARDS_Y)):
-        lead = ms[0]
+        lead = game_look(gname, ms)
         img = poster(img, x, y, art(lead, CARD_W, CARD_H, focus=0.34))
         text(img, x + 18, y + CARD_H - 156, f"{len(ms)} MACRO" + ("" if len(ms) == 1 else "S"), "Bold", 10,
              label_color(lead["color"]), spacing=1.3)
