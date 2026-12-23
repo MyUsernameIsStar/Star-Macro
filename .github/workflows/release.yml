@@ -1,11 +1,19 @@
-# Pushing a tag like v1.0.1 builds WrenchMacros.exe on a Windows machine and publishes it,
-# together with version.txt, as a GitHub release. The tag must match AppVersion in WrenchLauncher.ahk.
+# Whenever AppVersion in WrenchLauncher.ahk is a version that has no release yet, this builds
+# WrenchMacros.exe on a Windows machine and publishes it with version.txt as release v<AppVersion>.
+# Pushes that do not raise AppVersion build nothing. "Run workflow" in the Actions tab also works.
 name: release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "WrenchLauncher.ahk"
+      - "macros/**"
+      - "build.bat"
+      - "make-version.ps1"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,15 +24,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Tag must match AppVersion
+      - name: Read AppVersion and skip if already released
+        id: ver
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $src = Get-Content -Raw -Path WrenchLauncher.ahk
           if ($src -notmatch '(?m)^AppVersion\s*:=\s*"([^"]+)"') { throw "AppVersion not found in WrenchLauncher.ahk" }
-          $tag = "${{ github.ref_name }}".TrimStart("v")
-          if ($Matches[1] -ne $tag) { throw "Tag $tag does not match AppVersion $($Matches[1]). Fix one of them and tag again." }
+          $tag = "v" + $Matches[1]
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          gh release view $tag --repo "${{ github.repository }}" 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists, nothing to do. Raise AppVersion to publish a new one."
+            "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+          exit 0
 
       - name: Get AutoHotkey v2 and Ahk2Exe
+        if: steps.ver.outputs.skip == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,13 +66,15 @@ jobs:
           "COMPILER=$($cmp.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build
+        if: steps.ver.outputs.skip == 'false'
         shell: cmd
         run: build.bat
 
       - name: Publish release
+        if: steps.ver.outputs.skip == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          gh release create $env:TAG WrenchMacros.exe version.txt --title $env:TAG --notes "Wrench Macros $env:TAG"
+          gh release create $env:TAG WrenchMacros.exe version.txt --repo "${{ github.repository }}" --target "${{ github.sha }}" --title $env:TAG --notes "Wrench Macros $env:TAG"
