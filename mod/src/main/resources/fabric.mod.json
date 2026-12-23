@@ -3,7 +3,7 @@
   "id": "wrench_blockprobe",
   "version": "${version}",
   "name": "Wrench BlockProbe",
-  "description": "Read-only. Writes the block under the crosshair (also beyond reach) to a small text file.",
+  "description": "Read-only. Writes the crosshair block (also beyond reach) and a scan of nearby blocks to small text files for the Wrench macros.",
   "authors": ["Star"],
   "license": "MIT",
   "environment": "client",

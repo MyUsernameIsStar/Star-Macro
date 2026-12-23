@@ -4,13 +4,14 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.6
+; @version: v1.7
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
 #Include "%A_ScriptDir%\lib\overlay.ahk"
 #Include "%A_ScriptDir%\lib\blockreader.ahk"
 #Include "%A_ScriptDir%\lib\modlink.ahk"
+#Include "%A_ScriptDir%\lib\blocks.ahk"
 CoordMode "Mouse", "Screen"
 
 ; ---- Which blocks count --------------------------------------------------------------------
@@ -90,6 +91,7 @@ lastTarget := []
 debugDone := 0
 useReadout := false
 useMod := false
+badBlocks := Map()
 badSpots := []
 emptyReads := 0
 calibrated := 0
@@ -125,12 +127,13 @@ Overlay_Init("Mithril Mining", WinMatch, [
     Map("id", "forget", "label", "Forget learned colors", "default", "F6", "fn", ForgetLearned, "show", false),
     Map("id", "readout", "label", "Set up block readout", "default", "F4", "fn", ForceDebugSetup, "show", false),
     Map("id", "calibrate", "label", "Calibrate aim", "default", "Insert", "fn", CalibrateNow, "show", false),
+    Map("id", "blocks", "label", "Block overlay (needs the mod)", "default", "Home", "fn", BoToggle, "show", false),
     Map("id", "aimup", "label", "Aim moves bigger", "default", "PgUp", "fn", () => TuneAim(1.15), "show", false),
     Map("id", "aimdown", "label", "Aim moves smaller", "default", "PgDn", "fn", () => TuneAim(1 / 1.15), "show", false)])
 SetTimer KeepFramesOnTop, 300
 
 Start() {
-    global running, mined, stuckCount, searchFails, startTick, nextBreakAt, useReadout, useMod
+    global running, mined, stuckCount, searchFails, startTick, nextBreakAt, useReadout, useMod, badBlocks
     if running {
         Note "already running (" Overlay_KeyOf("stop") " stops)"
         return
@@ -155,6 +158,9 @@ Start() {
         useReadout := ReadTargetedBlock() != "" || debugDone = 1
     ; With the BlockProbe mod installed, blocks beyond reach are known exactly (name and distance).
     useMod := IsObject(ModRead())
+    badBlocks := Map()
+    if useMod
+        BlocksWriteWanted(BlockOn)
     Note useMod ? "BlockProbe mod found" : "no BlockProbe mod, using the screen only"
     if !calibrated && !CalibrateAim()
         Note "aim calibration did not work, using CountsPerPixel " CountsPerPixel
@@ -210,7 +216,11 @@ MainLoop() {
             continue
         }
         SetState("LOOKING")
-        target := FindTarget(0)
+        target := useMod ? ModFindTarget() : []
+        if target.Length = 0 && useMod && ModTurnToNearest()
+            continue
+        if target.Length = 0
+            target := FindTarget(0)
         if target.Length = 0 {
             SearchTurn()
             continue
@@ -491,7 +501,15 @@ AimAt(target) {
         }
         if !GrabScreen()
             return
-        again := FindTarget(0)
+        if useMod
+            Sleep Random(60, 90)
+        again := useMod ? ModFindTarget() : []
+        if again.Length = 0 && useMod {
+            if !GrabScreen()
+                return
+        }
+        if again.Length = 0
+            again := FindTarget(0)
         if again.Length = 0
             return
         target := again
@@ -573,7 +591,9 @@ WaitMineable(ms) {
 }
 
 MarkBad(t) {
-    global badSpots, useReadout, emptyReads
+    global badSpots, useReadout, emptyReads, badBlocks
+    if t.Length >= 3
+        badBlocks[t[3]] := A_TickCount
     ; If the readout is empty again and again right on a target, it has probably been switched off in the game:
     ; go back to judging by colors instead of standing around.
     if ReadTargetedBlock() = "" {
