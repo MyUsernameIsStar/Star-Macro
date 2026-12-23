@@ -23,7 +23,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.4"
+AppVersion    := "1.0.5"
 UpdateBaseUrl := "https://github.com/MyUsernameIsStar/Star-Macro/releases/latest/download"
 ; ---------------------------------------------------------------------------------------------
 
@@ -48,23 +48,14 @@ artMode := false
 pages := Map()
 updW := 0
 updH := 0
-if A_IsCompiled {
-    ; The exe unpacks its macros and an AutoHotkey interpreter to a temp folder on every start.
-    EmbedDir := A_Temp "\WrenchMacros"
-    try {
-        ExtractEmbedded(EmbedDir)
-    } catch as err {
-        MsgBox "Could not unpack the macros to " EmbedDir ":`n`n" err.Message, "Wrench Macros", 0x10
-        ExitApp
-    }
-    AhkExe := EmbedDir "\AutoHotkey64.exe"
-    MacroDir := EmbedDir "\macros"
-    UiDir := EmbedDir "\ui"
-}
+updFrames := 1
+updFrame := 0
 macros := []
 mainGui := ""
 
-ParseMacros()
+; First thing the user sees: a "Checking requirements" window (unpack, find AutoHotkey, read the macros).
+if !RunStartupChecks()
+    ExitApp
 if macros.Length = 0 {
     DirCreate MacroDir
     MsgBox "No macros found. Put your .ahk macro scripts into:`n`n" MacroDir, "Wrench Macros", 0x30
@@ -78,6 +69,147 @@ else
 OnExit(Cleanup)
 SetTimer Refresh, 500
 SetTimer CheckUpdateQuietly, -800
+
+; ---- Startup check ------------------------------------------------------------------------------
+; Shows "Checking requirements" and walks three steps. A failed step stays on screen with
+; Retry / Quit, and a missing AutoHotkey also gets an "Install AutoHotkey" button (official site).
+RunStartupChecks() {
+    global AhkExe, MacroDir, UiDir, macros
+    sg := Gui("-MaximizeBox -MinimizeBox", "Wrench Macros")
+    sg.BackColor := "0A0A0F"
+    sg.MarginX := 28
+    sg.MarginY := 22
+    sg.OnEvent("Close", (*) => ExitApp())
+    sg.SetFont("s17 Bold cFFFFFF", "Segoe UI")
+    sg.AddText("w380", "Checking requirements")
+    sg.SetFont("s9 Norm c8A8A99", "Segoe UI")
+    sg.AddText("w380 y+2", "One moment, Wrench Macros is getting ready.")
+    sg.SetFont("s11 Norm cE8E8F0", "Segoe UI")
+    rows := []
+    for label in ["Unpacking macros", "Finding the macro engine (AutoHotkey v2)", "Reading the macro list"] {
+        mark := sg.AddText("xm y+14 w34 c8A8A99", "..")
+        txt := sg.AddText("x+4 yp w340", label)
+        rows.Push(Map("mark", mark, "txt", txt))
+    }
+    sg.SetFont("s9 Norm cFF7B7B", "Segoe UI")
+    note := sg.AddText("xm y+16 w380 h54", "")
+    sg.SetFont("s10 Norm cE8E8F0", "Segoe UI")
+    state := Map("choice", "")
+    btnInstall := sg.AddButton("xm y+8 w150 Hidden", "Install AutoHotkey")
+    btnRetry := sg.AddButton("x+10 yp w90 Hidden", "Retry")
+    btnQuit := sg.AddButton("x+10 yp w90 Hidden", "Quit")
+    btnInstall.OnEvent("Click", (*) => Run("https://www.autohotkey.com/download/"))
+    btnRetry.OnEvent("Click", (*) => state.Set("choice", "retry"))
+    btnQuit.OnEvent("Click", (*) => ExitApp())
+    sg.Show("w436")
+    StyleTitleBar(sg, 0x0F0A0A)
+
+    Loop {
+        failed := 0
+        failText := ""
+        needAhk := false
+        btnInstall.Visible := false
+        btnRetry.Visible := false
+        btnQuit.Visible := false
+        note.Text := ""
+        for r in rows
+            SetRow(r, "wait")
+
+        ; 1) unpack
+        SetRow(rows[1], "run")
+        Sleep 350
+        embed := A_Temp "\WrenchMacros"
+        if A_IsCompiled {
+            try {
+                ExtractEmbedded(embed)
+                MacroDir := embed "\macros"
+                UiDir := embed "\ui"
+            } catch as err {
+                failed := 1
+                failText := "Could not unpack the macros to " embed ": " err.Message
+            }
+        }
+        if !failed
+            SetRow(rows[1], "ok")
+
+        ; 2) macro engine: the one inside the exe first, then an installed AutoHotkey v2
+        if !failed {
+            SetRow(rows[2], "run")
+            Sleep 350
+            found := ""
+            candidates := []
+            candidates.Push(A_IsCompiled ? embed "\AutoHotkey64.exe" : A_AhkPath)
+            try candidates.Push(RegRead("HKLM\SOFTWARE\AutoHotkey", "InstallDir") "\v2\AutoHotkey64.exe")
+            try candidates.Push(RegRead("HKCU\SOFTWARE\AutoHotkey", "InstallDir") "\v2\AutoHotkey64.exe")
+            candidates.Push(A_ProgramFiles "\AutoHotkey\v2\AutoHotkey64.exe")
+            candidates.Push(EnvGet("LOCALAPPDATA") "\Programs\AutoHotkey\v2\AutoHotkey64.exe")
+            for c in candidates {
+                if EngineWorks(c) {
+                    found := c
+                    break
+                }
+            }
+            if found = "" {
+                failed := 2
+                needAhk := true
+                failText := "AutoHotkey v2 was not found on this PC. Press Install AutoHotkey (official site), install it, then press Retry."
+            } else {
+                AhkExe := found
+                SetRow(rows[2], "ok")
+            }
+        }
+
+        ; 3) macros
+        if !failed {
+            SetRow(rows[3], "run")
+            Sleep 300
+            macros := []
+            try ParseMacros()
+            if macros.Length = 0 {
+                failed := 3
+                failText := "No macros found in " MacroDir
+            } else
+                SetRow(rows[3], "ok")
+        }
+
+        if !failed {
+            Sleep 450
+            sg.Destroy()
+            return true
+        }
+        SetRow(rows[failed], "fail")
+        note.Text := failText
+        btnInstall.Visible := needAhk
+        btnRetry.Visible := true
+        btnQuit.Visible := true
+        state["choice"] := ""
+        while state["choice"] = ""
+            Sleep 60
+    }
+}
+
+SetRow(row, state) {
+    marks := Map("wait", "..", "run", ">>", "ok", "OK", "fail", "X")
+    colors := Map("wait", "c5C5C6B", "run", "cFFC857", "ok", "c37E07A", "fail", "cFF5C5C")
+    row["mark"].SetFont(colors[state])
+    row["mark"].Text := marks[state]
+    row["txt"].SetFont(state = "wait" ? "c5C5C6B" : "cE8E8F0")
+}
+
+; True when this AutoHotkey really runs a v2 script (the probe script exits with code 42).
+EngineWorks(exe) {
+    if exe = "" || !FileExist(exe)
+        return false
+    probe := A_Temp "\wrench-engine-check.ahk"
+    code := -1
+    try {
+        try FileDelete probe
+        FileAppend "#Requires AutoHotkey v2.0`nExitApp 42", probe
+        code := RunWait('"' exe '" "' probe '"', , "Hide")
+    }
+    try FileDelete probe
+    return code = 42
+}
 
 ParseMacros() {
     global macros, MacroDir, DefaultBanner
@@ -163,7 +295,7 @@ BuildWindow() {
 }
 
 BuildArtWindow() {
-    global mainGui, macros, updateBtn, artMode, updW, updH, UiDir, pages
+    global mainGui, macros, updateBtn, artMode, updW, updH, UiDir, pages, updFrames
     lay := UiDir "\layout.ini"
     winW := Integer(IniRead(lay, "window", "w"))
     winH := Integer(IniRead(lay, "window", "h"))
@@ -205,6 +337,7 @@ BuildArtWindow() {
     parts := StrSplit(IniRead(lay, "update", "rect"), ",")
     updW := Integer(parts[3])
     updH := Integer(parts[4])
+    updFrames := Integer(IniRead(lay, "update", "frames", "1"))
     updateBtn := mainGui.AddPicture("x" parts[1] " y" parts[2] " w" updW " h" updH, UiDir "\upd_idle.png")
     updateBtn.OnEvent("Click", (*) => DoUpdate())
 
@@ -258,13 +391,21 @@ StyleTitleBar(g, captionBgr) {
     try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 34, "int*", 0xFF00BF, "int", 4)
 }
 
+; Cycles the glowing NEW VERSION pictures of the Update button.
+PulseUpdate() {
+    global updateBtn, UiDir, updW, updH, updFrames, updFrame
+    updFrame := Mod(updFrame + 1, updFrames)
+    updateBtn.Value := UiDir "\upd_new_" updFrame ".png"
+    updateBtn.Move(, , updW, updH)
+}
+
 SetUpdateAvailable(ver) {
     global updateBtn, artMode, UiDir, updW, updH, Accent
     if artMode {
-        updateBtn.Value := UiDir "\upd_new.png"
-        updateBtn.Move(, , updW, updH)
+        PulseUpdate()
+        SetTimer PulseUpdate, 110
     } else {
-        updateBtn.Text := "Update to v" ver
+        updateBtn.Text := "NEW VERSION  v" ver
         updateBtn.Opt("Background" Accent)
         updateBtn.Redraw()
     }

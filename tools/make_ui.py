@@ -15,6 +15,7 @@ Needs Pillow and numpy.
 import os
 import random
 import re
+import math
 import sys
 from pathlib import Path
 
@@ -296,16 +297,28 @@ def draw_play(img, box, active):
         d.rounded_rectangle([cx - t, cy - t, cx + t, cy + t], radius=t * 0.22, fill=WHITE + (255,))
 
 
-def draw_update(img, box, new):
+UPD_PAD_X, UPD_PAD_Y = 18, 14
+UPD_FRAMES = 8
+
+
+def draw_update(img, box, new, phase=0.0):
+    """The Update button. new=True: purple, glowing, says NEW VERSION; phase (0..1) is the point in the pulse."""
     x, y, w, h = box
     if new:
+        strength = 0.5 - 0.5 * math.cos(phase * 2 * math.pi)
+        glow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        grow = (3 + 3 * strength) * K
+        ImageDraw.Draw(glow).rounded_rectangle([x * K - grow, y * K - grow, (x + w) * K + grow, (y + h) * K + grow],
+                                               radius=h / 2 * K + grow, fill=(214, 80, 255, int(120 + 135 * strength)))
+        img.alpha_composite(glow.filter(ImageFilter.GaussianBlur((6 + 3 * strength) * K)))
         ys = np.linspace(0, 1, h * K, dtype=np.float32)[:, None, None]
-        arr = np.array((206, 70, 255), np.float32) * (1 - ys) + np.array((150, 14, 226), np.float32) * ys
+        arr = np.array((218, 92, 255), np.float32) * (1 - ys) + np.array((150, 14, 226), np.float32) * ys
         tile = Image.fromarray(np.repeat(arr, w * K, axis=1).astype(np.uint8), "RGB")
         mask = Image.new("L", tile.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle([0, 0, tile.width - 1, tile.height - 1], radius=h / 2 * K, fill=255)
         img.paste(tile, (x * K, y * K), mask)
-        text(img, x + w / 2, y + h / 2 + 0.5, "Update available", "Bold", 13, WHITE, "mm")
+        rrect(img, box, h / 2, outline=(255, 255, 255, int(70 + 120 * strength)), width=1.4)
+        text(img, x + w / 2, y + h / 2 + 0.5, "NEW VERSION", "ExtraBold", 12.5, WHITE, "mm", spacing=1.2)
     else:
         rrect(img, box, h / 2, fill=(27, 20, 40, 255), outline=(96, 50, 142, 255), width=1.2)
         text(img, x + w / 2, y + h / 2 + 0.5, "Update launcher", "SemiBold", 13, (214, 190, 240), "mm")
@@ -521,8 +534,13 @@ def build():
         base_img = img.copy()
         if gi == 1:
             state_picture(base_img, back_box, lambda c, b: draw_back(c, b), OUT / "back.png")
-            state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, False), OUT / "upd_idle.png")
-            state_picture(base_img, upd_box, lambda c, b: draw_update(c, b, True), OUT / "upd_new.png")
+            ux, uy, uw, uh = upd_box
+            upd_rect = (ux - UPD_PAD_X, uy - UPD_PAD_Y, uw + 2 * UPD_PAD_X, uh + 2 * UPD_PAD_Y)
+            inner = (UPD_PAD_X, UPD_PAD_Y, uw, uh)
+            state_picture(base_img, upd_rect, lambda c, b: draw_update(c, inner, False), OUT / "upd_idle.png")
+            for fi in range(UPD_FRAMES):
+                state_picture(base_img, upd_rect, lambda c, b, t=fi / UPD_FRAMES: draw_update(c, inner, True, t),
+                              OUT / f"upd_new_{fi}.png")
         draw_back(img, back_box)
 
         ini.append(f"[game{gi}]\nname={gname}\nbg=page_game_{slug(gname)}.png\ncard_img=game_{slug(gname)}.png\n"
@@ -554,7 +572,7 @@ def build():
     icon.save(OUT / "wrench.ico", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
 
     head = f"[window]\nw={win_w}\nh={win_h}\ngames={ng}\n\n[home]\nbg=page_home.png\n\n"
-    head += "[update]\nrect=%d,%d,%d,%d\n\n" % upd_box
+    head += "[update]\nrect=%d,%d,%d,%d\nframes=%d\n\n" % (upd_rect + (UPD_FRAMES,))
     (OUT / "layout.ini").write_text(head + "".join(ini), encoding="ascii")
     print(f"ui written to {OUT}: window {win_w}x{win_h}, {ng} games, {n} macros, launcher v{version}")
 
