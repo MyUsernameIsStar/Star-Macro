@@ -559,6 +559,9 @@ def build():
                        + f"pill_off=pill_ready_{stem}.png\npill_on=pill_loaded_{stem}.png\n\n")
         to_out(img).save(OUT / f"page_game_{slug(gname)}.png")
 
+    import make_overlay
+    make_overlay.build(OUT)
+
     # exe icon
     icon = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
     ys = np.linspace(0, 1, 1024, dtype=np.float32)[:, None, None]

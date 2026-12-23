@@ -15,6 +15,7 @@ ov_actions := []
 ov_ini := ""
 ov_capturing := false
 ov_card := ""
+ov_bg := ""
 ov_pill := ""
 ov_stateCtl := ""
 ov_settingsGui := ""
@@ -102,44 +103,47 @@ Overlay_KeyLabel(key) {
 ; ---- The overlay: a small card in the top-right corner -----------------------------------------
 ; Drag it by any empty spot. Click a key box, then press the key you want for that action (Esc cancels).
 
+; The look comes from two pictures (ui\overlay_off.png / overlay_on.png, drawn by tools\make_overlay.py).
+; The text controls sit on flat areas of the picture and use the same color as that area, so no transparency
+; tricks are needed (only the macro name sits on the header glow). Without the pictures the card still works on
+; a plain dark background.
 Overlay_Build() {
-    global ov_card, ov_pill, ov_stateCtl, ov_capturing
+    global ov_card, ov_pill, ov_stateCtl, ov_capturing, ov_bg
     if IsObject(ov_card)
         try ov_card.Destroy()
     ov_capturing := false
-    cw := 264
+    cw := 288
+    ch := 296
     ov_card := Gui("+AlwaysOnTop -Caption +ToolWindow", "Wrench Macros overlay")
-    ov_card.BackColor := "12121A"
-    ov_card.MarginX := 16
-    ov_card.MarginY := 14
-    inner := cw - 32
-    ov_card.SetFont("s8 bold c9D7BFF", "Segoe UI")
-    ov_card.AddText("w" inner " Background12121A", "W R E N C H    M A C R O S")
-    ov_card.SetFont("s14 bold cFFFFFF", "Segoe UI")
-    ov_card.AddText("xm y+4 w" (inner - 84) " h30 +0x200 Background12121A", ov_title)
+    ov_card.BackColor := "13121C"
+    ov_card.MarginX := 0
+    ov_card.MarginY := 0
+    ov_bg := ""
+    pic := A_ScriptDir "\..\ui\overlay_off.png"
+    if FileExist(pic)
+        ov_bg := ov_card.AddPicture("x0 y0 w" cw " h" ch, pic)
+    ov_card.SetFont("s15 bold cFFFFFF", "Segoe UI")
+    ov_card.AddText("x20 y33 w170 h28 +0x200 BackgroundTrans", ov_title)
     ov_card.SetFont("s9 bold cFF6B7A", "Segoe UI")
-    ov_pill := ov_card.AddText("x+8 yp+3 w76 h24 Center +0x200 Background3F1D24", "OFF")
-    ov_card.SetFont("s9 norm cA9A3C9", "Segoe UI")
-    ov_stateCtl := ov_card.AddText("xm y+6 w" inner " h18 Background12121A", ov_stateText = "" ? "Idle" : ov_stateText)
+    ov_pill := ov_card.AddText("x218 y34 w44 h20 Center +0x200 Background3F1D24", "OFF")
+    ov_card.SetFont("s9 norm cB9B3D9", "Segoe UI")
+    ov_stateCtl := ov_card.AddText("x32 y73 w224 h20 +0x200 Background1B1A28", ov_stateText = "" ? "Idle" : ov_stateText)
+    y := 108
     for a in ov_actions {
         if !a["show"]
             continue
-        ov_card.AddText("xm y+8 w" inner " h1 Background26223A")
         ov_card.SetFont("s10 norm cE8E8F0", "Segoe UI")
-        ov_card.AddText("xm y+8 w" (inner - 96) " h34 +0x200 Background12121A", a["label"])
-        ov_card.SetFont("s10 bold c4ADE80", "Segoe UI")
-        a["ctl"] := ov_card.AddText("x+8 yp w88 h34 Center +0x200 Background1E2A24", Overlay_KeyLabel(a["key"]))
+        ov_card.AddText("x34 y" (y + 6) " w132 h32 +0x200 Background1B1A28", a["label"])
+        ov_card.SetFont("s10 bold cE9D5FF", "Segoe UI")
+        a["ctl"] := ov_card.AddText("x175 y" (y + 8) " w80 h26 Center +0x200 Background262244", Overlay_KeyLabel(a["key"]))
         a["ctl"].OnEvent("Click", Overlay_CaptureCb(a))
-    }
-    ov_card.AddText("xm y+10 w" inner " h1 Background26223A")
-    ov_card.SetFont("s8 norm c6E6890", "Segoe UI")
-    more := ov_card.AddText("xm y+8 w" inner " h16 Background12121A", "Click a key box to change it.   More keys...")
+        y += 52
+    ov_card.SetFont("s8 norm c8A84B0", "Segoe UI")
+    more := ov_card.AddText("x20 y268 w248 h18 Background13121C", "Click a key to change it   |   More keys...")
     more.OnEvent("Click", (*) => Overlay_Settings())
 
-    ov_card.Show("NoActivate Hide AutoSize")
-    ov_card.GetPos(, , &width, &height)
-    ov_card.Show("NoActivate x" (A_ScreenWidth - width - 17) " y16")
-    WinSetRegion("0-0 W" width " H" height " R22-22", "ahk_id " ov_card.Hwnd)
+    ov_card.Show("NoActivate x" (A_ScreenWidth - cw - 17) " y16 w" cw " h" ch)
+    WinSetRegion("0-0 W" cw " H" ch " R40-40", "ahk_id " ov_card.Hwnd)
     Overlay_ApplyStatus()
 }
 
@@ -188,7 +192,7 @@ Overlay_Capture(a) {
             IniWrite key, ov_ini, ov_title, a["id"]
     }
     a["ctl"].Text := Overlay_KeyLabel(a["key"])
-    a["ctl"].SetFont("c4ADE80")
+    a["ctl"].SetFont("cE9D5FF")
     try WinActivate ov_win
 }
 
@@ -198,8 +202,12 @@ Overlay_Drag(wParam, lParam, msg, hwnd) {
 }
 
 Overlay_ApplyStatus() {
+    if IsObject(ov_bg) {
+        ov_bg.Value := A_ScriptDir "\..\ui\overlay_" (ov_on ? "on" : "off") ".png"
+        ov_bg.Move(, , 288, 296)
+    }
     ov_pill.Text := ov_on ? "ON" : "OFF"
-    ov_pill.Opt("Background" (ov_on ? "163D2A" : "3F1D24"))
+    ov_pill.Opt("Background" (ov_on ? "144A31" : "3F1D24"))
     ov_pill.SetFont(ov_on ? "c4ADE80" : "cFF6B7A")
     ov_pill.Redraw()
 }
