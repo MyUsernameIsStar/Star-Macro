@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v0.6
+; @version: v0.7
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -50,12 +50,14 @@ ExcludeRef     := [[1450, 640, 1700, 880]]   ; left, top, right, bottom
 
 ; ---- Uncalibrated tuning values: test them in the game and adjust ---------------------------
 CountsPerPixel := 1.0           ; mouse counts needed to move the view by one screen pixel; the aim keys (PgUp/PgDn) change it live
-AimGain        := [70, 95]      ; percent of the remaining error covered by each aiming move
-AimTolPx       := 14            ; close enough to a target
-AimTries       := 5             ; aiming moves before giving up on one target
+AimGain        := [90, 100]     ; percent of the remaining error covered by each aiming move
+AimTolPx       := 18            ; close enough to a target
+AimTries       := 4             ; aiming moves before giving up on one target
 CenterHotMin   := 0.50          ; share of the crosshair box that must be mineable to count as "on a block"
 HotFrac        := 0.55          ; share of a 40 px cell that must match to count as a mineable cell
-MineTimeoutMs  := 3500          ; one block taking longer than this counts as stuck (out of reach or unbreakable)
+MineTimeoutMs  := 12000         ; one block taking longer than this counts as stuck (out of reach or unbreakable)
+BedDoneMin     := 0.30          ; share of the crosshair box that is bedrock-gray = the block is mined away
+MineLostMs     := 900           ; nothing mineable and no bedrock under the crosshair for this long: give up on it
 ForwardTapMs   := [260, 650]    ; one walk forward when stuck or when nothing is around
 TurnCounts     := [180, 520]    ; mouse counts of one search turn; the angle depends on your sensitivity
 HopPx          := [160, 420]    ; how far the aim jumps to a different block after repeated stuck
@@ -101,6 +103,8 @@ LoadSettings()
 BuildBedrockLut()
 BuildLut()
 DllCall("winmm\timeBeginPeriod", "UInt", 1)
+qpcFreq := 0
+DllCall("QueryPerformanceFrequency", "Int64*", &qpcFreq)
 OnExit(Cleanup)
 
 boxGuis := []
@@ -202,31 +206,39 @@ MainLoop() {
     ReleaseAll()
 }
 
-; Holds the mining click while the crosshair is on a mineable block; keeps it held when the next block is mineable too.
+; Holds the mining click on the block under the crosshair until it has turned into bedrock (that is how a mined
+; block looks here). The break cracks darken the block a little, so a dip in the block colors does not end it:
+; only bedrock under the crosshair ends it, and the click stays held the whole time so the progress is not reset.
 MineCurrent() {
     global mined, stuckCount
     SetState("MINING  " mined " blocks")
     PressMine()
     t0 := A_TickCount
-    miss := 0
+    lastBlock := t0
+    bedHits := 0
     while Ready() {
-        Sleep Random(35, 70)
+        Sleep Random(30, 50)
         if !GrabScreen()
             continue
-        if CenterHotFrac() >= CenterHotMin
-            miss := 0
-        else
-            miss++
-        if miss >= 2 {
-            mined++
-            stuckCount := 0
-            SetState("MINING  " mined " blocks")
-            Sleep Random(ReactionMs[1], ReactionMs[2])
-            if !GrabScreen() || CenterHotFrac() < CenterHotMin
-                break
-            t0 := A_TickCount
-            miss := 0
+        CenterStats(&hot, &bed)
+        if bed >= BedDoneMin {
+            bedHits++
+            if bedHits >= 2 {
+                ReleaseMine()
+                mined++
+                stuckCount := 0
+                SetState("MINING  " mined " blocks")
+                Sleep Random(ReactionMs[1], ReactionMs[2])
+                return
+            }
             continue
+        }
+        bedHits := 0
+        if hot >= CenterHotMin * 0.4
+            lastBlock := A_TickCount
+        else if A_TickCount - lastBlock > MineLostMs {
+            ReleaseMine()
+            return
         }
         if A_TickCount - t0 > MineTimeoutMs {
             ReleaseMine()
@@ -347,48 +359,56 @@ HumanMove(dx, dy, ms := 0) {
     if dist < 1
         return
     if !ms
-        ms := (90 + dist * 0.5) * Random(85, 125) / 100
-    ms := Min(ms, 900)
-    if dist > 160 && Random(1, 100) <= 30 {
-        k := 1 + Random(35, 90) / 1000
+        ms := (140 + dist * 0.7) * Random(90, 115) / 100
+    ms := Min(ms, 1100)
+    if dist > 300 && Random(1, 100) <= 12 {
+        k := 1 + Random(30, 70) / 1000
         MoveCurve(dx * k, dy * k, ms)
-        Sleep Random(40, 110)
-        MoveCurve(dx * (1 - k), dy * (1 - k), Random(70, 140))
+        Sleep Random(40, 100)
+        MoveCurve(dx * (1 - k), dy * (1 - k), Random(110, 180))
         return
     }
     MoveCurve(dx, dy, ms)
 }
 
+QpcNow() {
+    DllCall("QueryPerformanceCounter", "Int64*", &c := 0)
+    return c
+}
+
+; One smooth move: the position follows the clock (not a fixed number of steps), so a slow frame never makes it
+; jump or stutter. The start-and-stop speed curve is a smootherstep and the path bends a little.
 MoveCurve(dx, dy, ms) {
     dist := Sqrt(dx * dx + dy * dy)
     if dist < 1
         return
     px := -dy / dist
     py := dx / dist
-    bend := dist * Random(-60, 60) / 1000
-    steps := Max(5, Round(ms / Random(9, 13)))
+    bend := dist * Random(-40, 40) / 1000
+    t0 := QpcNow()
     sentX := 0
     sentY := 0
-    Loop steps {
+    Loop {
         if !running
             return
-        t := A_Index / steps
+        t := Min(1, (QpcNow() - t0) * 1000 / qpcFreq / ms)
         s := t * t * t * (10 - 15 * t + 6 * t * t)
         arc := 4 * s * (1 - s) * bend
-        noise := Random(-35, 35) / 100 * Sin(3.14159 * t)
-        if A_Index = steps {
+        if t >= 1 {
             tx := Round(dx)
             ty := Round(dy)
         } else {
-            tx := Round(dx * s + px * arc + noise)
-            ty := Round(dy * s + py * arc + noise)
+            tx := Round(dx * s + px * arc)
+            ty := Round(dy * s + py * arc)
         }
         if tx != sentX || ty != sentY {
             MouseRel(tx - sentX, ty - sentY)
             sentX := tx
             sentY := ty
         }
-        Sleep Random(8, 14)
+        if t >= 1
+            break
+        Sleep 1
     }
 }
 
@@ -510,13 +530,14 @@ PaletteCount() => AllColors().Length
 IsHot(v) => NumGet(gLut, (((v >> 19) & 31) << 10) | (((v >> 11) & 31) << 5) | ((v >> 3) & 31), "UChar")
 IsBed(v) => NumGet(gBedLut, (((v >> 19) & 31) << 10) | (((v >> 11) & 31) << 5) | ((v >> 3) & 31), "UChar")
 
-; Share of the crosshair box that is mineable (0 when it is mostly bedrock-gray). The few pixels right at the crosshair are skipped.
-CenterHotFrac() {
+; Looks at the crosshair box (the few pixels right at the crosshair are skipped) and gives the share of it that
+; is mineable and the share that is bedrock-gray.
+CenterStats(&hot, &bed) {
     cx := gW // 2
     cy := gH // 2
     total := 0
     hits := 0
-    bed := 0
+    beds := 0
     y := cy - CenterHalf
     while y <= cy + CenterHalf {
         row := y * gW * 4
@@ -528,15 +549,20 @@ CenterHotFrac() {
                 if IsHot(px)
                     hits++
                 if IsBed(px)
-                    bed++
+                    beds++
             }
             x += CenterStep
         }
         y += CenterStep
     }
-    if !total || bed / total >= BedrockMaxShare
-        return 0
-    return hits / total
+    hot := total ? hits / total : 0
+    bed := total ? beds / total : 0
+}
+
+; Share of the crosshair box that is mineable (0 when it is mostly bedrock-gray).
+CenterHotFrac() {
+    CenterStats(&hot, &bed)
+    return bed >= BedrockMaxShare ? 0 : hot
 }
 
 ; Finds the mineable 40x40 cell nearest to the crosshair that is at least minDist pixels away from it.
