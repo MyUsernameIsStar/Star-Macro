@@ -89,11 +89,11 @@ ReadTargetedBlock() {
     s := Max(1, Round(gH / 360))
     xmax := Min(gW - 1, Round(gW * 0.4))
     ; The first line ("Targeted Block: x, y, z") is underlined with a long line; the block id sits right below it.
-    if rdUnderline < 0 || RdRowCount(rdUnderline, xmax) < 100 * s {
+    if rdUnderline < 0 || RdRowCount(rdUnderline, xmax) < 90 * s {
         rdUnderline := -1
         y := 0
         while y < 24 * s {
-            if RdRowCount(y, xmax) >= 100 * s {
+            if RdRowCount(y, xmax) >= 90 * s {
                 rdUnderline := y
                 break
             }

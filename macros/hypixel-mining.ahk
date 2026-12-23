@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v1.0
+; @version: v1.1
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -87,6 +87,7 @@ hotCells := []
 lastTarget := []
 debugDone := 0
 useReadout := false
+badSpots := []
 
 gW := A_ScreenWidth
 gH := A_ScreenHeight
@@ -232,6 +233,7 @@ MineCurrent() {
     t0 := A_TickCount
     lastBlock := t0
     bedHits := 0
+    lastId := ""
     while Ready() {
         Sleep Random(8, 16)
         if !(useReadout ? GrabReadout() : GrabScreen())
@@ -258,8 +260,13 @@ MineCurrent() {
             continue
         }
         bedHits := 0
-        if present
+        if present {
             lastBlock := A_TickCount
+            if useReadout && id != lastId {
+                lastId := id
+                SetState("MINING  " StrReplace(id, "_", " ") "  |  " mined)
+            }
+        }
         else if A_TickCount - lastBlock > MineLostMs {
             ReleaseMine()
             return
@@ -290,7 +297,8 @@ Unstick() {
 
 ; Nothing mineable in view: turn the view a bit, and after a few fails walk forward.
 SearchTurn() {
-    global searchFails
+    global searchFails, badSpots
+    badSpots := []
     SetState("SEARCHING")
     searchFails++
     dir := Random(0, 1) ? 1 : -1
@@ -302,6 +310,9 @@ SearchTurn() {
     }
 }
 
+; Moves the view onto a target in one smooth move (a second small one only if still off). With the readout on, the
+; arrival is checked by the block's name; a spot that turns out not to be one of the blocks (dark stone, bedrock
+; that looks like a block by color) is remembered in badSpots, so the macro does not aim at it again.
 AimAt(target) {
     SetState("AIMING")
     Loop AimTries {
@@ -309,26 +320,76 @@ AimAt(target) {
             return
         ex := target[1] - gW // 2 + Random(-6, 6)
         ey := target[2] - gH // 2 + Random(-6, 6)
-        if Abs(ex) <= AimTolPx && Abs(ey) <= AimTolPx
+        if Abs(ex) <= AimTolPx && Abs(ey) <= AimTolPx {
+            if useReadout && !WaitMineable(160)
+                MarkBad(target)
             return
+        }
         gain := Random(AimGain[1], AimGain[2]) / 100
-        HumanMove(Round(ex * CountsPerPixel * gain), Round(ey * CountsPerPixel * gain))
-        Sleep Random(60, 130)
+        mx := Round(ex * CountsPerPixel * gain)
+        my := Round(ey * CountsPerPixel * gain)
+        HumanMove(mx, my)
+        ShiftBad(mx, my)
+        if useReadout {
+            if WaitMineable(150)
+                return
+        } else {
+            Sleep Random(60, 130)
+            if !GrabScreen()
+                return
+            if OnMineable()
+                return
+        }
         if !GrabScreen()
-            return
-        if OnMineable()
             return
         again := FindTarget(0)
         if again.Length = 0
             return
         target := again
     }
+    if useReadout && !WaitMineable(120)
+        MarkBad(target)
+}
+
+; Polls the readout (only the top-left corner is grabbed, so this is fast) until it shows one of our blocks.
+WaitMineable(ms) {
+    t0 := A_TickCount
+    while A_TickCount - t0 < ms {
+        if GrabReadout() && IsWantedId(ReadTargetedBlock())
+            return true
+        Sleep 8
+    }
+    return false
+}
+
+MarkBad(t) {
+    global badSpots
+    badSpots.Push([t[1], t[2]])
+    if badSpots.Length > 40
+        badSpots.RemoveAt(1)
+}
+
+; The view moved by (dx, dy) mouse counts: what was at a screen position is now shifted the other way.
+ShiftBad(dx, dy) {
+    for b in badSpots {
+        b[1] -= dx / CountsPerPixel
+        b[2] -= dy / CountsPerPixel
+    }
+}
+
+NearBad(x, y) {
+    for b in badSpots {
+        if Abs(b[1] - x) < 70 && Abs(b[2] - y) < 70
+            return true
+    }
+    return false
 }
 
 WalkForward(ms) {
-    global wDown
+    global wDown, badSpots
     if !Ready()
         return
+    badSpots := []
     SetState("WALKING")
     Send "{w down}"
     wDown := true
@@ -628,7 +689,7 @@ FindTarget(minDist) {
                     }
                     yy += ScanStep
                 }
-                if hits >= need && bed <= bedMax {
+                if hits >= need && bed <= bedMax && !NearBad(x + cell // 2, y + cell // 2) {
                     mx := x + cell // 2
                     my := y + cell // 2
                     d := Sqrt((mx - cx) ** 2 + (my - cy) ** 2)
