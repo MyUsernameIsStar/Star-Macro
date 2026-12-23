@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v0.9
+; @version: v1.0
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -62,7 +62,7 @@ MineLostMs     := 900           ; nothing mineable and no bedrock under the cros
 ForwardTapMs   := [260, 650]    ; one walk forward when stuck or when nothing is around
 TurnCounts     := [180, 520]    ; mouse counts of one search turn; the angle depends on your sensitivity
 HopPx          := [160, 420]    ; how far the aim jumps to a different block after repeated stuck
-ReactionMs     := [60, 140]     ; short pause after a block breaks
+ReactionMs     := [20, 60]      ; short pause after a block breaks
 BreakEveryMin  := [8, 18]       ; a short pause now and then, like a person; set both to 0 for none
 BreakSec       := [5, 16]
 MaxRunMin      := 0             ; stop by itself after this many minutes; 0 = never
@@ -233,8 +233,8 @@ MineCurrent() {
     lastBlock := t0
     bedHits := 0
     while Ready() {
-        Sleep Random(30, 50)
-        if !GrabScreen()
+        Sleep Random(8, 16)
+        if !(useReadout ? GrabReadout() : GrabScreen())
             continue
         if useReadout {
             id := ReadTargetedBlock()
@@ -247,7 +247,7 @@ MineCurrent() {
         }
         if isBed {
             bedHits++
-            if bedHits >= 2 {
+            if bedHits >= (useReadout ? 1 : 2) {
                 ReleaseMine()
                 mined++
                 stuckCount := 0
@@ -467,6 +467,14 @@ Cleanup(*) {
 
 GrabScreen() {
     return DllCall("BitBlt", "Ptr", gDcMem, "Int", 0, "Int", 0, "Int", gW, "Int", gH
+        , "Ptr", gDcScreen, "Int", 0, "Int", 0, "UInt", 0x40CC0020)
+}
+
+; Only the top-left corner of the screen, where the readout is: about ten times faster than a full grab, so
+; the macro sees the block turn into bedrock within a few milliseconds.
+GrabReadout() {
+    s := Max(1, Round(gH / 360))
+    return DllCall("BitBlt", "Ptr", gDcMem, "Int", 0, "Int", 0, "Int", Min(gW, Round(gW * 0.4) + 4), "Int", 36 * s
         , "Ptr", gDcScreen, "Int", 0, "Int", 0, "UInt", 0x40CC0020)
 }
 
@@ -972,7 +980,7 @@ MakeFrameEdge(x, y, w, h) {
 ; Windows can push a window that is "always on top" below a newly opened game window.
 KeepFramesOnTop() {
     for g in boxGuis
-        WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
+        try WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
     for g in scanGuis
-        WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
+        try WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
 }

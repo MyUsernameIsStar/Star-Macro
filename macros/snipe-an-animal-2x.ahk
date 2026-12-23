@@ -342,5 +342,5 @@ MakeFrameEdge(x, y, w, h) {
 ; Setting the flag again a few times a second brings the detection frames back up without taking focus.
 KeepFramesOnTop() {
     for g in boxGuis
-        WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
+        try WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
 }
