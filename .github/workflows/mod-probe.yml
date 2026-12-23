@@ -52,3 +52,24 @@ jobs:
           for jar in $FAPI; do unzip -Z1 "$jar" 2>/dev/null | grep -E 'rendering/v1/level/.*\.class$'; done
           echo "=================== Minecraft classes with these words in their names"
           for jar in $MC; do unzip -Z1 "$jar" 2>/dev/null | grep -E 'Gizmo|StagedVertex|SubmitNodeCollector|LevelRenderer\.class|DebugRenderer' | head -60; done
+      - name: Print gizmo details
+        run: |
+          set +e
+          ALL=$(find / -name '*.jar' 2>/dev/null | grep -E '\.gradle/caches/(modules-2|fabric-loom)' | grep -v sources | tr '\n' ':')
+          for c in 'net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents$BeforeGizmos' \
+                   'net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents$CollectSubmits' \
+                   'net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents$EndMain' \
+                   'net.fabricmc.fabric.api.client.rendering.v1.level.AbstractLevelRenderContext' \
+                   net.minecraft.gizmos.GizmoCollector net.minecraft.gizmos.Gizmo net.minecraft.gizmos.GizmoProperties \
+                   net.minecraft.gizmos.CuboidGizmo 'net.minecraft.gizmos.Gizmos$TemporaryCollection' \
+                   net.minecraft.gizmos.LineGizmo net.minecraft.client.renderer.SubmitNodeCollector \
+                   net.minecraft.client.renderer.state.level.CameraRenderState; do
+            echo "=================== $c"
+            javap -public -cp "$ALL" "$c" 2>&1 | head -80
+          done
+          echo "=================== Gizmos bytecode"
+          javap -p -c -cp "$ALL" net.minecraft.gizmos.Gizmos 2>&1 | grep -E "static|getstatic|putstatic|invoke|ThreadLocal|throw|new " | head -120
+          echo "=================== CuboidGizmo bytecode"
+          javap -p -c -cp "$ALL" net.minecraft.gizmos.CuboidGizmo 2>&1 | grep -E "^  (public|private)|invoke" | head -80
+          echo "=================== LevelRenderer gizmo use"
+          javap -p -c -cp "$ALL" net.minecraft.client.renderer.LevelRenderer 2>&1 | grep -iE "gizmo|^  (public|private).*(render|extract)" | head -80
