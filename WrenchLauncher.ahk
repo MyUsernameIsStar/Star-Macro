@@ -24,6 +24,10 @@
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
 AppVersion    := "1.0.6"
+; Raise TosVersion when the warning text below changes: everybody then has to accept it again.
+TosVersion    := 1
+TosWaitSec    := 15
+SettingsIni   := A_AppData "\WrenchMacros\launcher.ini"
 UpdateBaseUrl := "https://github.com/MyUsernameIsStar/Star-Macro/releases/latest/download"
 ; ---------------------------------------------------------------------------------------------
 
@@ -383,6 +387,69 @@ AddStatePic(m, arr, lay, sec, key, offKey, onKey, clickable) {
     m["pics"].Push(Map("ctl", ctl, "off", offFile, "on", onFile, "w", Integer(p[3]), "h", Integer(p[4])))
 }
 
+TosAccepted() {
+    global SettingsIni, TosVersion
+    return IniRead(SettingsIni, "tos", "accepted", "0") = TosVersion
+}
+
+; The use-at-your-own-risk window. It is shown once: the first time a macro is opened. The Accept button only
+; works after a countdown, so nobody clicks it without reading. Returns true when the person accepted.
+ShowTos() {
+    global SettingsIni, TosVersion, TosWaitSec, mainGui
+    state := Map("accepted", false, "left", TosWaitSec)
+    done := Map("v", false)
+    g := Gui("+AlwaysOnTop +Owner" mainGui.Hwnd, "Wrench Macros: before you start")
+    g.BackColor := "0F0F16"
+    g.MarginX := 28
+    g.MarginY := 22
+    g.SetFont("s16 bold cFFFFFF", "Segoe UI")
+    g.AddText("w520", "Use at your own risk")
+    g.SetFont("s10 norm cD6D0F0", "Segoe UI")
+    g.AddText("xm y+12 w520", "These macros are made by fans. They are not part of any game and no game or its makers approve them. Using a macro can break a game's rules. Your account can be warned, muted or banned, and items or progress can be lost.")
+    g.AddText("xm y+12 w520", "Everything you do with these macros is your own choice and your own responsibility. The makers of Wrench Macros are not responsible for bans, lost accounts, lost items or any other consequence.")
+    g.SetFont("s10 bold cE9D5FF", "Segoe UI")
+    g.AddText("xm y+16 w520", "Always stay at your PC while a macro runs.")
+    g.SetFont("s10 norm cD6D0F0", "Segoe UI")
+    g.AddText("xm y+4 w520", "A server can run a macro check at any time (for example a question you must answer, a test or a lobby move). If you are away you can fail it and be punished. Stop the macro whenever you step away and whenever something unexpected shows up.")
+    g.SetFont("s9 norm c8F8AB0", "Segoe UI")
+    g.AddText("xm y+14 w520", "You only have to accept this once on this computer.")
+    g.SetFont("s10 bold", "Segoe UI")
+    accept := g.AddButton("xm y+18 w260 h36 Disabled", "I understand (" TosWaitSec ")")
+    decline := g.AddButton("x+12 yp w150 h36", "Decline")
+    tick := () => TosTick(accept, state)
+    accept.OnEvent("Click", (*) => (state["accepted"] := true, done["v"] := true))
+    decline.OnEvent("Click", (*) => done["v"] := true)
+    g.OnEvent("Close", (*) => done["v"] := true)
+    g.OnEvent("Escape", (*) => done["v"] := true)
+    mainGui.Opt("+Disabled")
+    g.Show()
+    StyleTitleBar(g, 0x16100F)
+    SetTimer tick, 1000
+    while !done["v"]
+        Sleep 50
+    SetTimer tick, 0
+    mainGui.Opt("-Disabled")
+    g.Destroy()
+    if state["accepted"] {
+        try {
+            DirCreate A_AppData "\WrenchMacros"
+            IniWrite TosVersion, SettingsIni, "tos", "accepted"
+        }
+    }
+    try WinActivate "ahk_id " mainGui.Hwnd
+    return state["accepted"]
+}
+
+TosTick(accept, state) {
+    state["left"] -= 1
+    if state["left"] > 0 {
+        accept.Text := "I understand (" state["left"] ")"
+        return
+    }
+    accept.Text := "I understand, continue"
+    accept.Enabled := true
+}
+
 ; Dark title bar with a purple border; Windows 11 only, harmless where unsupported.
 StyleTitleBar(g, captionBgr) {
     try DllCall("dwmapi\DwmSetWindowAttribute", "ptr", g.Hwnd, "int", 20, "int*", 1, "int", 4)
@@ -451,6 +518,8 @@ Toggle(m) {
 ; All macros share the same overlay corner and the same F-keys, so only one runs at a time.
 StartMacro(m) {
     global macros, MacroDir, AhkExe
+    if !TosAccepted() && !ShowTos()
+        return
     for other in macros {
         if other["running"]
             StopMacro(other)

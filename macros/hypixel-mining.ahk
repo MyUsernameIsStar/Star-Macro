@@ -4,36 +4,39 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds Dwarven Mines blocks by color, aims with human-like mouse moves, mines and walks on.
-; @version: v0.3
+; @version: v0.4
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
+#Include "%A_ScriptDir%\lib\overlay.ahk"
 CoordMode "Mouse", "Screen"
 
 ; ---- Which blocks count --------------------------------------------------------------------
-; Colors taken from your F3 screenshots: the 60x60 pixels around the crosshair while "Targeted Block"
-; named each block, grouped into 8-step color buckets that cover at least 2 % of that patch.
+; Colors taken from your screenshots: the 60x60 pixels around the crosshair while "Targeted Block"
+; named each block (polished_diorite: the white block under the crosshair in your last screenshot), grouped into 8-step color buckets that cover at least 2 % of that patch.
 ; They are as lit at those spots: a block in a brighter or darker place can fall outside them.
-; Fix that in the game: aim at the block, press F8 and the script learns the colors around the crosshair.
+; Fix that in the game: aim at the block, press the learn key (F8) and the script learns the colors around the crosshair.
 BaseBlocks := Map(
     "cyan_terracotta", [0x34342C],
     "dark_prismarine", [0x14241C, 0x1C241C, 0x141C14, 0x1C2C24, 0x1C3C2C, 0x1C342C, 0x1C3424, 0x141C1C, 0x1C2C1C],
     "prismarine", [0x3C6454, 0x1C5434, 0x4C745C, 0x4C6C54, 0x647C6C, 0x4C7454],
     "prismarine_bricks", [0x2C4C44, 0x2C544C, 0x3C5C54, 0x34544C, 0x2C5444, 0x546C64, 0x243C34, 0x2C443C, 0x1C3C2C, 0x345C4C, 0x44645C, 0x3C645C],
     "light_blue_wool", [0x143C44, 0x1C444C, 0x143C4C, 0x14444C, 0x244C54, 0x1C4C54, 0x143444, 0x1C4C4C, 0x1C3C44, 0x0C2C3C],
-    "gray_wool", [0x2C2C2C, 0x2C342C, 0x343C34, 0x343434]
+    "gray_wool", [0x2C2C2C, 0x2C342C, 0x343C34, 0x343434],
+    "polished_diorite", [0xB4B4B4, 0xA4A4A4, 0xACACA4, 0xA4A49C, 0xACACAC, 0x9C9C9C, 0xBCBCBC, 0xB4B4AC, 0xBCBCB4, 0x9C9C94, 0x949C94, 0x949494, 0xC4C4C4, 0xCCCCC4, 0xD4CCCC, 0xBCB4B4, 0xCCCCCC, 0xC4BCBC, 0xC4C4BC]
 )
 ; Turn a block type off by setting it to false. The two gray ones (gray_wool, cyan_terracotta) are
 ; almost the same color as plain stone and dark wood, so they can match things that cannot be mined.
 BlockOn := Map("cyan_terracotta", true, "dark_prismarine", true, "prismarine", true
-    , "prismarine_bricks", true, "light_blue_wool", true, "gray_wool", true)
+    , "prismarine_bricks", true, "light_blue_wool", true, "gray_wool", true, "polished_diorite", true)
 ColorTol := 11                  ; how far a pixel may be from a palette color (RGB distance); lower = stricter
 ; A mined block turns into bedrock, which cannot be mined. Bedrock and plain stone are recognized by their
 ; light, colorless gray: brightness between BedrockMin and BedrockMax, and the three color channels within
-; BedrockSpread of each other. Measured on your bedrock screenshot: about 57 % of its pixels fit this, while
-; none of the pixels around the crosshair on your six mineable blocks do (gray_wool tops out near 60).
+; BedrockSpread of each other. Measured on your bedrock screenshot: about 57 % of its pixels fit this (the
+; brightest bedrock pixels are about 125), while none of the pixels around the crosshair on your mineable blocks
+; do: gray_wool tops out near 60 and polished_diorite starts near 142, so BedrockMax sits in between.
 BedrockMin       := 68
-BedrockMax       := 200
+BedrockMax       := 135
 BedrockSpread    := 16
 BedrockMaxShare  := 0.12        ; a box or cell with more bedrock-gray than this does not count as mineable
 ; ------------------------------------------------------------------------------------------
@@ -46,7 +49,7 @@ ExcludeRef     := [[1450, 640, 1700, 880]]   ; left, top, right, bottom
 ; ------------------------------------------------------------------------------------------
 
 ; ---- Uncalibrated tuning values: test them in the game and adjust ---------------------------
-CountsPerPixel := 1.0           ; mouse counts needed to move the view by one screen pixel; PgUp/PgDn change it live
+CountsPerPixel := 1.0           ; mouse counts needed to move the view by one screen pixel; the aim keys (PgUp/PgDn) change it live
 AimGain        := [70, 95]      ; percent of the remaining error covered by each aiming move
 AimTolPx       := 14            ; close enough to a target
 AimTries       := 5             ; aiming moves before giving up on one target
@@ -79,7 +82,6 @@ nextBreakAt := 0
 showScan := false
 hotCells := []
 lastTarget := []
-stateName := ""
 debugDone := 0
 
 gW := A_ScreenWidth
@@ -103,26 +105,21 @@ OnExit(Cleanup)
 
 boxGuis := []
 scanGuis := []
-statusGui := ""
-statusOutline := ""
-statusText := ""
-stateText := ""
-BuildStatus()
-SetTimer KeepOnTop, 300
-
-F9::Start()
-F10::Stop("F10 pressed")
-F7::ToggleScan()
-F8::LearnColor()
-F6::ForgetLearned()
-F4::ForceDebugSetup()
-PgUp::TuneAim(1.15)
-PgDn::TuneAim(1 / 1.15)
+Overlay_Init("Hypixel Mining", WinMatch, [
+    Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
+    Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
+    Map("id", "detect", "label", "Show search area", "default", "F7", "fn", ToggleScan, "show", true),
+    Map("id", "learn", "label", "Learn color at crosshair", "default", "F8", "fn", LearnColor, "show", false),
+    Map("id", "forget", "label", "Forget learned colors", "default", "F6", "fn", ForgetLearned, "show", false),
+    Map("id", "readout", "label", "Set up block readout", "default", "F4", "fn", ForceDebugSetup, "show", false),
+    Map("id", "aimup", "label", "Aim moves bigger", "default", "PgUp", "fn", () => TuneAim(1.15), "show", false),
+    Map("id", "aimdown", "label", "Aim moves smaller", "default", "PgDn", "fn", () => TuneAim(1 / 1.15), "show", false)])
+SetTimer KeepFramesOnTop, 300
 
 Start() {
     global running, mined, stuckCount, searchFails, startTick, nextBreakAt
     if running {
-        Note "already running (F10 stops)"
+        Note "already running (" Overlay_KeyOf("stop") " stops)"
         return
     }
     if !WinActive(WinMatch) {
@@ -130,7 +127,7 @@ Start() {
         return
     }
     if PaletteCount() = 0 {
-        MsgBox "Not started: no block colors are on. Turn a block type on in BlockOn, or aim at a block and press F8."
+        MsgBox "Not started: no block colors are on. Turn a block type on in BlockOn, or aim at a block and press " Overlay_KeyOf("learn") "."
         return
     }
     ; The macro wants Minecraft's "Targeted Block" readout (top left). If it is not on screen and was never set
@@ -146,13 +143,13 @@ Start() {
     nextBreakAt := BreakEveryMin[2] > 0 ? A_TickCount + Random(BreakEveryMin[1], BreakEveryMin[2]) * 60000 : 0
     running := true
     SetStatus(true)
-    Note "mining macro ON (F10 stops)"
+    Note "mining macro ON (" Overlay_KeyOf("stop") " stops)"
     SetTimer MainLoop, -1
 }
 
 Stop(reason) {
     global running
-    if !running && reason != "F10 pressed"
+    if !running && reason != "stop key pressed"
         return
     running := false
     ReleaseAll()
@@ -642,7 +639,7 @@ DebugReadoutVisible() {
 
 ForceDebugSetup() {
     if running {
-        Note "stop the macro first (F10)"
+        Note "stop the macro first (" Overlay_KeyOf("stop") ")"
         return
     }
     if !WinActive(WinMatch) {
@@ -674,7 +671,7 @@ SetupDebugReadout() {
         }
     }
     if !found {
-        MsgBox "The Debug Options screen did not show up after F3+F6, so nothing was changed.`n`nIf it opened anyway, set looking_at_block_state to Always yourself, close it with Esc, and press F9 again."
+        MsgBox "The Debug Options screen did not show up after F3+F6, so nothing was changed.`n`nIf it opened anyway, set looking_at_block_state to Always yourself, close it with Esc, and press the start key again."
         return false
     }
     scale := Max(1, Round((by2 - by1 + 1) / 20))
@@ -695,7 +692,7 @@ SetupDebugReadout() {
     }
     ok := AlwaysSelected(cx, cy, scale)
     if !ok {
-        MsgBox "I could not confirm that looking_at_block_state is set to Always.`n`nClick Always on that row yourself, close the screen with Esc, and press F9 again."
+        MsgBox "I could not confirm that looking_at_block_state is set to Always.`n`nClick Always on that row yourself, close the screen with Esc, and press the start key again."
         return false
     }
     Send "{Escape}"
@@ -770,7 +767,7 @@ FindSearchBox(&x1, &y1, &x2, &y2) {
 
 ; ---- Learning colors and tuning ------------------------------------------------------------
 
-; F8: adds the colors around the crosshair (31x31 pixels) to the palette and saves them.
+; Learn key: adds the colors around the crosshair (31x31 pixels) to the palette and saves them.
 LearnColor() {
     global learned
     if !GrabScreen() {
@@ -830,7 +827,7 @@ TuneAim(factor) {
     global CountsPerPixel
     CountsPerPixel := Round(CountsPerPixel * factor, 3)
     SaveSettings()
-    Note "CountsPerPixel " CountsPerPixel " (PgUp = bigger aim moves, PgDn = smaller)"
+    Note "CountsPerPixel " CountsPerPixel " (" Overlay_KeyOf("aimup") " = bigger aim moves, " Overlay_KeyOf("aimdown") " = smaller)"
 }
 
 LoadSettings() {
@@ -859,12 +856,7 @@ SaveSettings() {
 
 ; ---- Helpers and overlays ------------------------------------------------------------------
 
-Note(text) {
-    ToolTip text
-    SetTimer () => ToolTip(), -3000
-}
-
-; F7 shows the searched area as a purple frame (click-through) and flashes a frame on every chosen target.
+; The "show search area" key shows the searched area as a purple frame (click-through) and flashes a frame on every chosen target.
 ToggleScan() {
     global showScan, scanGuis
     showScan := !showScan
@@ -918,53 +910,8 @@ MakeFrameEdge(x, y, w, h) {
     return g
 }
 
-; Small rounded status window in the top-right corner: click-through, never takes focus from Minecraft.
-BuildStatus() {
-    global statusGui, statusOutline, statusText, stateText
-    radius := 14
-    statusOutline := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
-    statusOutline.BackColor := "BF00FF"
-
-    statusGui := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x8000020")
-    statusGui.BackColor := "14141F"
-    statusGui.MarginX := 16
-    statusGui.MarginY := 10
-    statusGui.SetFont("s13 cBF00FF", "Segoe UI Symbol")
-    statusGui.AddText("w20", Chr(0x25CF))
-    statusGui.SetFont("s11 bold cWhite", "Consolas")
-    statusText := statusGui.AddText("x+6 yp+2 w170", "")
-    statusGui.SetFont("s9 norm cFFFFFF", "Consolas")
-    stateText := statusGui.AddText("xm y+4 w196", " ")
-    statusGui.SetFont("s9 norm cB79CFF", "Consolas")
-    statusGui.AddText("xm y+8 w196", "F9   start`nF10  stop`nF7   show search area`nF8   learn color at crosshair`nF6   forget learned colors`nF4   set up block readout`nPgUp/PgDn  aim size")
-
-    statusGui.Show("NoActivate Hide AutoSize")
-    statusGui.GetPos(, , &width, &height)
-    x := A_ScreenWidth - width - 17
-    y := 16
-    statusOutline.Show("NoActivate x" (x - 1) " y" (y - 1) " w" (width + 2) " h" (height + 2))
-    WinSetRegion("0-0 W" (width + 2) " H" (height + 2) " R" radius "-" radius, "ahk_id " statusOutline.Hwnd)
-    statusGui.Show("NoActivate x" x " y" y)
-    WinSetRegion("0-0 W" width " H" height " R" (radius - 1) "-" (radius - 1), "ahk_id " statusGui.Hwnd)
-    SetStatus(false)
-}
-
-SetStatus(on) {
-    statusText.Text := on ? "STATUS: ON" : "STATUS: OFF"
-    statusText.SetFont(on ? "cLime" : "cRed")
-}
-
-SetState(text) {
-    global stateName
-    if text = stateName
-        return
-    stateName := text
-    stateText.Text := text = "" ? " " : text
-}
-
-KeepOnTop() {
-    WinSetAlwaysOnTop true, "ahk_id " statusOutline.Hwnd
-    WinSetAlwaysOnTop true, "ahk_id " statusGui.Hwnd
+; Windows can push a window that is "always on top" below a newly opened game window.
+KeepFramesOnTop() {
     for g in boxGuis
         WinSetAlwaysOnTop true, "ahk_id " g.Hwnd
     for g in scanGuis
