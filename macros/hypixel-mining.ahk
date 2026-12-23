@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v0.4
+; @version: v0.5
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -688,8 +688,12 @@ SetupDebugReadout() {
     if !AlwaysSelected(cx, cy, scale) {
         MouseMove cx, cy, 4
         Click
-        Sleep 350
+        Sleep 250
     }
+    ; A button under the mouse is drawn highlighted (yellow text), which hides the red "selected" text, so the
+    ; mouse goes to an empty spot of the screen before the check.
+    MouseMove bx1 - 120 * scale, by1 + 60 * scale, 4
+    Sleep 350
     ok := AlwaysSelected(cx, cy, scale)
     if !ok {
         MsgBox "I could not confirm that looking_at_block_state is set to Always.`n`nClick Always on that row yourself, close the screen with Esc, and press the start key again."
@@ -703,7 +707,7 @@ SetupDebugReadout() {
     return true
 }
 
-; The selected state shows "Always" in red (0xFF5555). Counts those pixels around the button.
+; The selected state shows "Always" in red (about 0xFF5555). Counts reddish pixels around the button.
 AlwaysSelected(cx, cy, scale) {
     if !GrabScreen()
         return false
@@ -713,9 +717,14 @@ AlwaysSelected(cx, cy, scale) {
         row := y * gW * 4
         x := cx - 24 * scale
         while x <= cx + 24 * scale {
-            if x >= 0 && y >= 0 && x < gW && y < gH
-                && (NumGet(gBits, row + x * 4, "UInt") & 0xFFFFFF) = 0xFF5555
-                n++
+            if x >= 0 && y >= 0 && x < gW && y < gH {
+                v := NumGet(gBits, row + x * 4, "UInt")
+                r := (v >> 16) & 0xFF
+                g := (v >> 8) & 0xFF
+                b := v & 0xFF
+                if r >= 0xE0 && g >= 0x38 && g <= 0x78 && b >= 0x38 && b <= 0x78
+                    n++
+            }
             x++
         }
         y++
