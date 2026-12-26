@@ -70,6 +70,10 @@ public final class BlockProbe implements ClientModInitializer {
     private Path blocksTmp;
     private Path wantedFile;
     private Path overlayFile;
+    private Path particlesFile;
+    private Path particlesTmp;
+    private Path particleTypesFile;
+    private Path particleTypesTmp;
 
     private String lastBody = "";
     private long lastWrite = 0;
@@ -106,6 +110,10 @@ public final class BlockProbe implements ClientModInitializer {
         blocksTmp = dir.resolve("mc_blocks.tmp");
         wantedFile = dir.resolve("mc_wanted.txt");
         overlayFile = dir.resolve("mc_overlay.txt");
+        particlesFile = dir.resolve("mc_particles.txt");
+        particlesTmp = dir.resolve("mc_particles.tmp");
+        particleTypesFile = dir.resolve("mc_particle_types.txt");
+        particleTypesTmp = dir.resolve("mc_particle_types.tmp");
         try {
             Files.createDirectories(dir);
         } catch (IOException e) {
@@ -126,6 +134,7 @@ public final class BlockProbe implements ClientModInitializer {
             lastWrite = now;
             write(stateTmp, stateFile, "v=1;t=" + now + ";" + body);
         }
+        writeParticles(now);
         if (++tickCounter >= SCAN_EVERY_TICKS) {
             tickCounter = 0;
             scanAndWrite(mc, now);
@@ -258,6 +267,42 @@ public final class BlockProbe implements ClientModInitializer {
         out.addAll(redRows.subList(0, Math.min(redRows.size(), MAX_RED_ROWS)));
         out.sort(byDist);
         return out;
+    }
+
+    // ---------------------------------------------------------------- particles
+
+    private static final long PARTICLE_KEEP_MS = 4000;
+    private String lastParticleBody = "";
+    private long lastParticleWrite = 0;
+    private int particleTypesTicks = 0;
+
+    /**
+     * mc_particles.txt: "v=1;t=..;n=.." then one row per recent particle packet: type,color,x,y,z,count,ageMs.
+     * mc_particle_types.txt: a running tally per type and color since the game started (to see what an effect is).
+     */
+    private void writeParticles(long now) {
+        List<ParticleLog.Entry> recent = ParticleLog.recent(now, PARTICLE_KEEP_MS);
+        StringBuilder sb = new StringBuilder(recent.size() * 60 + 48);
+        for (ParticleLog.Entry e : recent) {
+            sb.append(e.type()).append(',').append(e.color())
+                    .append(String.format(Locale.ROOT, ",%.3f,%.3f,%.3f,%d,%d\n", e.x(), e.y(), e.z(), e.count(), now - e.time()));
+        }
+        String rows = sb.toString();
+        // the ages change every tick, so rewrite when the set changed or every 100 ms
+        if (!rows.isEmpty() || !lastParticleBody.isEmpty()) {
+            if (now - lastParticleWrite >= 100) {
+                lastParticleWrite = now;
+                lastParticleBody = rows;
+                write(particlesTmp, particlesFile, "v=1;t=" + now + ";n=" + recent.size() + "\n" + rows);
+            }
+        }
+        if (++particleTypesTicks >= 20) {
+            particleTypesTicks = 0;
+            String tally = ParticleLog.tallyTextIfChanged();
+            if (tally != null) {
+                write(particleTypesTmp, particleTypesFile, tally);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- overlay

@@ -7,6 +7,7 @@
   "authors": ["Star"],
   "license": "MIT",
   "environment": "client",
+  "mixins": ["wrench_blockprobe.mixins.json"],
   "entrypoints": {
     "client": ["dev.wrench.blockprobe.BlockProbe"]
   },
