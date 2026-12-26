@@ -335,8 +335,20 @@ ModMine(cb) {
     nextPrecCheck := t0 + 120
     while Ready() {
         Sleep Random(10, 20)
-        ; A Precision Mining target showed up on another block: leave this one now and go there (+30 % beats the
-        ; progress on this block). Looked at every 60 ms; the block being mined itself is never a reason to stop.
+        ; The Precision Mining target on the block being mined: looked at on every pass (about every 15 ms) and read
+        ; straight from the particle file, so the view moves the moment the X appears and the block is not gone yet.
+        pp := PrecisionPoint(x + 0.5, y + 0.5, z + 0.5, 0.85)
+        if IsObject(pp) && !PrecisionHit() {
+            cam := BlocksCamera()
+            if IsObject(cam) {
+                pa := ModAngles(cam, pp[1], pp[2], pp[3])
+                if (Abs(pa[1]) > 0.5 || Abs(pa[2]) > 0.5) && Abs(pa[1]) < 25 && Abs(pa[2]) < 25 {
+                    SetState("MINING  AIMING AT TARGET")
+                    ModTurnBy(pa[1] + Random(-10, 10) / 100, pa[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
+                }
+            }
+        }
+        ; A target on another block: leave this one and go there (+30 % beats the progress on this block).
         if A_TickCount >= nextPrecCheck {
             nextPrecCheck := A_TickCount + 60
             BlocksUpdate()
@@ -345,19 +357,6 @@ ModMine(cb) {
                 ReleaseMine()
                 Sleep Random(25, 70)
                 return
-            }
-            ; The target sits on the block being mined (where the game usually puts it): move the crosshair onto it
-            ; while the click stays held, so the +30 % applies to this block and not only to the next one.
-            if IsObject(pr) && !PrecisionHit() {
-                cam := BlocksCamera()
-                if IsObject(cam) {
-                    pa := ModAngles(cam, pr[2][1], pr[2][2], pr[2][3])
-                    if (Abs(pa[1]) > 0.5 || Abs(pa[2]) > 0.5) && Abs(pa[1]) < 25 && Abs(pa[2]) < 25 {
-                        SetState("MINING  AIMING AT TARGET")
-                        ModTurnBy(pa[1] + Random(-10, 10) / 100, pa[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
-                        nextPrecCheck := A_TickCount + 90
-                    }
-                }
             }
         }
         m := ModRead()

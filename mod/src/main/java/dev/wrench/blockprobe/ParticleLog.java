@@ -31,6 +31,8 @@ public final class ParticleLog {
     private static final List<Entry> RECENT = new ArrayList<>();
     private static final Map<String, Tally> TALLY = new LinkedHashMap<>();
     private static volatile boolean tallyChanged = false;
+    /** Called right after a Precision Mining particle (target or hit) arrives, so the file can be written at once. */
+    public static volatile Runnable onTargetParticle = null;
 
     private ParticleLog() {}
 
@@ -58,6 +60,10 @@ public final class ParticleLog {
             t.lastY = e.y();
             t.lastZ = e.z();
             tallyChanged = true;
+        }
+        Runnable hook = onTargetParticle;
+        if (hook != null && (type.equals("minecraft:crit") || type.equals("minecraft:happy_villager"))) {
+            hook.run();
         }
     }
 

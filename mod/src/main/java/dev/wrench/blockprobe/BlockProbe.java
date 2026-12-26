@@ -126,6 +126,8 @@ public final class BlockProbe implements ClientModInitializer {
         }
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         LevelRenderEvents.BEFORE_GIZMOS.register(this::drawOverlay);
+        // a target particle is written to mc_particles.txt the moment its packet arrives, not at the next tick
+        ParticleLog.onTargetParticle = () -> writeParticles(System.currentTimeMillis(), true);
         LOG.info("BlockProbe writes to {}", dir);
     }
 
@@ -138,7 +140,7 @@ public final class BlockProbe implements ClientModInitializer {
             lastWrite = now;
             write(stateTmp, stateFile, "v=1;t=" + now + ";" + body);
         }
-        writeParticles(now);
+        writeParticles(now, false);
         if (++tickCounter >= SCAN_EVERY_TICKS) {
             tickCounter = 0;
             scanAndWrite(mc, now);
@@ -284,7 +286,7 @@ public final class BlockProbe implements ClientModInitializer {
      * mc_particles.txt: "v=1;t=..;n=.." then one row per recent particle packet: type,color,x,y,z,count,ageMs.
      * mc_particle_types.txt: a running tally per type and color since the game started (to see what an effect is).
      */
-    private void writeParticles(long now) {
+    private void writeParticles(long now, boolean force) {
         List<ParticleLog.Entry> recent = ParticleLog.recent(now, PARTICLE_KEEP_MS);
         StringBuilder sb = new StringBuilder(recent.size() * 60 + 48);
         for (ParticleLog.Entry e : recent) {
@@ -294,7 +296,7 @@ public final class BlockProbe implements ClientModInitializer {
         String rows = sb.toString();
         // the ages change every tick, so rewrite when the set changed or every 100 ms
         if (!rows.isEmpty() || !lastParticleBody.isEmpty()) {
-            if (now - lastParticleWrite >= 100) {
+            if (force || now - lastParticleWrite >= 100) {
                 lastParticleWrite = now;
                 lastParticleBody = rows;
                 write(particlesTmp, particlesFile, "v=1;t=" + now + ";n=" + recent.size() + "\n" + rows);
