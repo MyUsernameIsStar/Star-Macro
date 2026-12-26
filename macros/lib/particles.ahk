@@ -20,6 +20,7 @@ PrecisionSkip := Map()
 PrecisionTryKey := ""
 PrecisionTries := 0
 PrecisionReactKey := ""
+PrecisionFaceKey := ""
 
 NowEpochMs() {
     ft := Buffer(8, 0)
@@ -156,7 +157,7 @@ PrecisionReact(key) {
 ; own block is left alone for 3 seconds, so the mining is not cut short for it), and when that block is too far, the
 ; macro walks toward it.
 PrecisionStep() {
-    global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries
+    global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries, PrecisionFaceKey
     pr := PrecisionPick()
     if !IsObject(pr)
         return false
@@ -175,8 +176,17 @@ PrecisionStep() {
     cb := ModBlock()
     wantedUnder := IsObject(cb) && IsWantedId(cb["id"])
     aimed := (Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5) || PrecisionHit()
+    ; The view is on the particle but the crosshair hits a different (red or other) block: the particle floats in front
+    ; of an edge, so the ray passes it and lands next to the block. From then on the block's own free-face point from
+    ; the mod is the aim spot (it is on the block by definition), and the crosshair being on a mineable block counts.
+    if key != PrecisionFaceKey && aimed && !wantedUnder && !PrecisionHit() && row.Length >= 9
+        PrecisionFaceKey := key
+    if key = PrecisionFaceKey && row.Length >= 9 {
+        a := ModAngles(cam, row[7], row[8], row[9])
+        aimed := wantedUnder
+    }
     PrecisionLog("pick " key " particleAgeMs=" pr[3] " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
-        . " under=" (wantedUnder ? cb["x"] "," cb["y"] "," cb["z"] : "no") " inreach=" (wantedUnder && cb["inreach"] ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
+        . " under=" (wantedUnder ? cb["x"] "," cb["y"] "," cb["z"] : "no") " inreach=" (wantedUnder && cb["inreach"] ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " face=" (key = PrecisionFaceKey ? 1 : 0) " tries=" PrecisionTries)
     if aimed && wantedUnder {
         PrecisionTries := 0
         if !cb["inreach"] {
@@ -190,7 +200,7 @@ PrecisionStep() {
         return true
     }
     PrecisionTries++
-    if PrecisionTries > 8 {
+    if PrecisionTries > 6 {
         PrecisionSkip[key] := A_TickCount + 4000
         PrecisionTries := 0
         return false
