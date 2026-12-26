@@ -21,6 +21,7 @@ PrecisionTryKey := ""
 PrecisionTries := 0
 PrecisionReactKey := ""
 PrecisionFaceKey := ""
+PrecisionPauseUntil := 0   ; while A_TickCount is below this, the perk is ignored and the blocks are mined the normal way
 
 NowEpochMs() {
     ft := Buffer(8, 0)
@@ -57,8 +58,8 @@ PrecisionRows() {
 
 ; The newest target particle within maxCheb blocks (largest coordinate difference) of (cx, cy, cz), as [x, y, z], or "".
 PrecisionPoint(cx, cy, cz, maxCheb := 0.8) {
-    global PrecisionOn, PrecisionType, PrecisionMaxAgeMs
-    if !PrecisionOn
+    global PrecisionOn, PrecisionType, PrecisionMaxAgeMs, PrecisionPauseUntil
+    if !PrecisionOn || A_TickCount < PrecisionPauseUntil
         return ""
     best := ""
     for r in PrecisionRows() {
@@ -105,8 +106,8 @@ PrecisionInset(b, p) {
 ; The game puts the target on one particular ore block, so the macro goes to that block, not the other way round.
 ; A block that could not be put under the crosshair a few times in a row is skipped for a few seconds.
 PrecisionPick() {
-    global PrecisionOn, PrecisionType, PrecisionMaxAgeMs, ModReach, PrecisionSkip
-    if !PrecisionOn
+    global PrecisionOn, PrecisionType, PrecisionMaxAgeMs, ModReach, PrecisionSkip, PrecisionPauseUntil
+    if !PrecisionOn || A_TickCount < PrecisionPauseUntil
         return ""
     cam := BlocksCamera()
     if !IsObject(cam)
@@ -157,7 +158,7 @@ PrecisionReact(key) {
 ; own block is left alone for 3 seconds, so the mining is not cut short for it), and when that block is too far, the
 ; macro walks toward it.
 PrecisionStep() {
-    global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries, PrecisionFaceKey
+    global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries, PrecisionFaceKey, PrecisionPauseUntil
     pr := PrecisionPick()
     if !IsObject(pr)
         return false
@@ -201,8 +202,11 @@ PrecisionStep() {
     }
     PrecisionTries++
     if PrecisionTries > 6 {
+        ; the perk does not work out here: mine normally for a while, all targets ignored, not just this block
         PrecisionSkip[key] := A_TickCount + 4000
+        PrecisionPauseUntil := A_TickCount + Random(2500, 4000)
         PrecisionTries := 0
+        PrecisionLog("giving up on the target " key ", mining normally for a few seconds")
         return false
     }
     SetState("AIMING AT TARGET")
