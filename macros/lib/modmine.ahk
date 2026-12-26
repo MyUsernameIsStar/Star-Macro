@@ -192,6 +192,7 @@ ModLoop() {
             row := ModTarget()
         if !IsObject(row) {
             ModNextKey := ""
+            ReleaseMine()
             ModExplore()
             continue
         }
@@ -319,7 +320,8 @@ ModArrived(row) {
 }
 
 ; Holds the mining click until the crosshair block changes: the block turns into bedrock, or something else is
-; under the crosshair. The click stays held the whole time so the break progress is not reset.
+; under the crosshair. The click stays held the whole time, also from one block to the next: it is only let go when there is nothing left to mine
+; (explore), on a timeout, or when the macro stops.
 ModMine(cb) {
     global mined, stuckCount, badBlocks, ModNextKey
     x := cb["x"], y := cb["y"], z := cb["z"]
@@ -357,8 +359,7 @@ ModMine(cb) {
             BlocksUpdate()
             pr := PrecisionPick()
             if IsObject(pr) && ModRowKey(pr[1]) != key {
-                ReleaseMine()
-                Sleep Random(25, 70)
+                Sleep Random(15, 45)
                 return
             }
         }
@@ -375,11 +376,11 @@ ModMine(cb) {
             }
         }
         if done {
-            ReleaseMine()
+            ; the click stays held: the next block is turned to while the button is still down, nothing is released
             mined++
             stuckCount := 0
             SetState("MINING  " mined " blocks")
-            Sleep Random(ReactionMs[1], ReactionMs[2])
+            Sleep Random(10, 45)
             return
         }
         if A_TickCount >= nextSwirl {
