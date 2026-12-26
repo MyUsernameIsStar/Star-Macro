@@ -125,7 +125,7 @@ PrecisionPick() {
                 best := [row, [Min(bx + 0.97, Max(bx + 0.03, r[2])), Min(by + 0.97, Max(by + 0.03, r[3])), Min(bz + 0.97, Max(bz + 0.03, r[4]))], r[5], d]
         }
     }
-    return IsObject(best) ? [best[1], best[2]] : ""
+    return IsObject(best) ? [best[1], best[2], best[3]] : ""
 }
 
 ; One step toward mining the block that holds the target particle. Returns true when it did something (turned, or
@@ -149,7 +149,7 @@ PrecisionStep() {
     cb := ModBlock()
     onBlock := IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] && cb["x"] = row[2] && cb["y"] = row[3] && cb["z"] = row[4]
     aimed := (Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5) || PrecisionHit()
-    PrecisionLog("pick " key " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
+    PrecisionLog("pick " key " particleAgeMs=" pr[3] " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
         . " onBlock=" (onBlock ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
     ; The hit particle means the game itself says the crosshair is on the target, so then mine what the crosshair is on.
     hitOnWanted := PrecisionHit() && IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"]

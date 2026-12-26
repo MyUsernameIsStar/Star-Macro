@@ -277,6 +277,10 @@ ModAim(row) {
     Loop 5 {
         if !Ready()
             return
+        ; a Precision Mining target showed up: stop this aim at once, the main loop goes to it
+        BlocksUpdate()
+        if IsObject(PrecisionPick())
+            return
         cb := ModBlock()
         if IsObject(cb) && IsWantedId(cb["id"]) {
             ModArrived(row)
