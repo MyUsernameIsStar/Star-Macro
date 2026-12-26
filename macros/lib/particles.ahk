@@ -16,6 +16,9 @@ PrecisionFile := A_AppData "\WrenchMacros\mc_particles.txt"
 PrecisionLogFile := A_AppData "\WrenchMacros\precision_log.txt"
 PrecisionLogLines := 0
 PrecisionLogLast := 0
+PrecisionSkip := Map()
+PrecisionTryKey := ""
+PrecisionTries := 0
 
 NowEpochMs() {
     ft := Buffer(8, 0)
@@ -76,63 +79,84 @@ PrecisionHit() {
     return false
 }
 
-; The view is on a mineable block (cb from ModBlock). When a target particle sits on it, turn a little so the crosshair
-; is on that spot: a few short fine moves, stopping as soon as the hit particle shows or the angle is under half a degree.
-PrecisionRefine(cb) {
-    global PrecisionOn, running
-    if !PrecisionOn
-        return false
-    cx := cb["x"] + 0.5, cy := cb["y"] + 0.5, cz := cb["z"] + 0.5
-    moved := false
-    PrecisionLog(cb)
-    Loop 4 {
-        if !running
-            return moved
-        pt := PrecisionPoint(cx, cy, cz)
-        if !IsObject(pt) || PrecisionHit()
-            return moved
-        cam := BlocksCamera()
-        if !IsObject(cam)
-            return moved
-        a := ModAngles(cam, pt[1], pt[2], pt[3])
-        if Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5
-            return moved
-        SetState("AIMING AT TARGET")
-        ModTurnBy(a[1] + Random(-15, 15) / 100, a[2] + Random(-15, 15) / 100, Random(94, 100) / 100)
-        moved := true
-        Sleep Random(ModSettleMs[1], ModSettleMs[2])
-    }
-    return moved
-}
-
-; Diagnostics for tuning: at most two lines a second, 400 lines in all, into precision_log.txt. Says what the macro saw
-; of the particle file when it was about to aim: the block, how many rows, how many target-type rows, and how far (in
-; blocks, largest coordinate difference from the block center) and how old the closest target-type row was.
-PrecisionLog(cb) {
-    global PrecisionLogFile, PrecisionLogLines, PrecisionLogLast, PrecisionType, PrecisionMaxAgeMs
+; Diagnostics for tuning: at most two lines a second, 400 lines in all, into precision_log.txt.
+PrecisionLog(text) {
+    global PrecisionLogFile, PrecisionLogLines, PrecisionLogLast
     if PrecisionLogLines >= 400 || A_TickCount - PrecisionLogLast < 500
         return
     PrecisionLogLast := A_TickCount
     PrecisionLogLines++
-    cx := cb["x"] + 0.5, cy := cb["y"] + 0.5, cz := cb["z"] + 0.5
-    rows := PrecisionRows()
-    n := 0, bestD := "", bestAge := "", bestType := "", bestD2 := ""
-    for r in rows {
-        d := Max(Abs(r[2] - cx), Abs(r[3] - cy), Abs(r[4] - cz))
-        if r[1] = PrecisionType {
-            n++
-            if bestD = "" || d < bestD
-                bestD := d, bestAge := r[5]
-        }
-        if bestType = "" || d < bestD2 {
-            bestD2 := d
-            bestType := r[1]
+    try FileAppend(FormatTime(, "HH:mm:ss") " " text "`n", PrecisionLogFile, "UTF-8-RAW")
+}
+
+; The newest target particle that sits on a mineable block (green on the overlay) within reach: [row, [x, y, z]], or "".
+; The game puts the target on one particular ore block, so the macro goes to that block, not the other way round.
+; A block that could not be put under the crosshair a few times in a row is skipped for a few seconds.
+PrecisionPick() {
+    global PrecisionOn, PrecisionType, PrecisionMaxAgeMs, ModReach, PrecisionSkip
+    if !PrecisionOn
+        return ""
+    cam := BlocksCamera()
+    if !IsObject(cam)
+        return ""
+    best := ""
+    for r in PrecisionRows() {
+        if r[1] != PrecisionType || r[5] > PrecisionMaxAgeMs
+            continue
+        if Sqrt((r[2] - cam["x"]) ** 2 + (r[3] - cam["y"]) ** 2 + (r[4] - cam["z"]) ** 2) > ModReach
+            continue
+        for row in BlocksList {
+            if row[1] != "G" || BlockIsBad(row)
+                continue
+            key := ModRowKey(row)
+            if PrecisionSkip.Has(key) && A_TickCount < PrecisionSkip[key]
+                continue
+            d := Max(Abs(r[2] - (row[2] + 0.5)), Abs(r[3] - (row[3] + 0.5)), Abs(r[4] - (row[4] + 0.5)))
+            if d > 0.8
+                continue
+            if !IsObject(best) || r[5] < best[3] || (r[5] = best[3] && d < best[4])
+                best := [row, [r[2], r[3], r[4]], r[5], d]
         }
     }
-    line := FormatTime(, "HH:mm:ss") " block=" cb["id"] " " cb["x"] "," cb["y"] "," cb["z"]
-        . " rows=" rows.Length " targetRows=" n
-        . " closestTarget=" (bestD = "" ? "none" : Round(bestD, 2) " age=" bestAge)
-        . " closestAny=" (bestType = "" ? "none" : bestType " " Round(bestD2, 2))
-        . " hit=" (PrecisionHit() ? 1 : 0) "`n"
-    try FileAppend(line, PrecisionLogFile, "UTF-8-RAW")
+    return IsObject(best) ? [best[1], best[2]] : ""
+}
+
+; One step toward mining the block that holds the target particle. Returns true when it did something (turned, or
+; mined), false when there is no target particle on a mineable block, so the normal block choice goes on.
+PrecisionStep() {
+    global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries
+    pr := PrecisionPick()
+    if !IsObject(pr)
+        return false
+    row := pr[1], pt := pr[2]
+    key := ModRowKey(row)
+    if key != PrecisionTryKey {
+        PrecisionTryKey := key
+        PrecisionTries := 0
+    }
+    ModNextKey := key
+    cam := BlocksCamera()
+    if !IsObject(cam)
+        return false
+    a := ModAngles(cam, pt[1], pt[2], pt[3])
+    cb := ModBlock()
+    onBlock := IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] && cb["x"] = row[2] && cb["y"] = row[3] && cb["z"] = row[4]
+    aimed := (Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5) || PrecisionHit()
+    PrecisionLog("pick " key " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
+        . " onBlock=" (onBlock ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
+    if onBlock && aimed {
+        PrecisionTries := 0
+        ModMine(cb)
+        return true
+    }
+    PrecisionTries++
+    if PrecisionTries > 8 {
+        PrecisionSkip[key] := A_TickCount + 4000
+        PrecisionTries := 0
+        return false
+    }
+    SetState("AIMING AT TARGET")
+    ModTurnBy(a[1] + Random(-15, 15) / 100, a[2] + Random(-15, 15) / 100, Random(94, 100) / 100)
+    Sleep Random(ModSettleMs[1], ModSettleMs[2])
+    return true
 }

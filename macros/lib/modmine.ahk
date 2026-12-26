@@ -177,11 +177,13 @@ ModLoop() {
             continue
         }
         stale := 0
+        if PrecisionStep() {
+            searchFails := 0
+            continue
+        }
         cb := ModBlock()
         if IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] {
             searchFails := 0
-            if PrecisionRefine(cb)
-                continue
             ModMine(cb)
             continue
         }
