@@ -328,8 +328,21 @@ ModMine(cb) {
     t0 := A_TickCount
     lastNudge := t0
     nextSwirl := t0 + Random(ModSwirlEveryMs[1], ModSwirlEveryMs[2])
+    nextPrecCheck := t0 + 120
     while Ready() {
         Sleep Random(10, 20)
+        ; A Precision Mining target showed up on another block: leave this one now and go there (+30 % beats the
+        ; progress on this block). Looked at every 60 ms; the block being mined itself is never a reason to stop.
+        if A_TickCount >= nextPrecCheck {
+            nextPrecCheck := A_TickCount + 60
+            BlocksUpdate()
+            pr := PrecisionPick()
+            if IsObject(pr) && ModRowKey(pr[1]) != key {
+                ReleaseMine()
+                Sleep Random(25, 70)
+                return
+            }
+        }
         m := ModRead()
         if !IsObject(m)
             continue
