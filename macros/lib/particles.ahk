@@ -111,11 +111,18 @@ PrecisionPick() {
             key := ModRowKey(row)
             if PrecisionSkip.Has(key) && A_TickCount < PrecisionSkip[key]
                 continue
-            d := Max(Abs(r[2] - (row[2] + 0.5)), Abs(r[3] - (row[3] + 0.5)), Abs(r[4] - (row[4] + 0.5)))
-            if d > 0.8
+            ; The particle floats a little in front of the block it belongs to (the log shows it 0.1 to 0.3 outside),
+            ; so the block is the one whose cube is nearest to the particle, and the aim spot is the particle
+            ; pulled onto that block's surface.
+            bx := row[2], by := row[3], bz := row[4]
+            ex := Max(bx - r[2], 0, r[2] - (bx + 1))
+            ey := Max(by - r[3], 0, r[3] - (by + 1))
+            ez := Max(bz - r[4], 0, r[4] - (bz + 1))
+            d := Sqrt(ex * ex + ey * ey + ez * ez)
+            if d > 0.35
                 continue
             if !IsObject(best) || r[5] < best[3] || (r[5] = best[3] && d < best[4])
-                best := [row, [r[2], r[3], r[4]], r[5], d]
+                best := [row, [Min(bx + 0.97, Max(bx + 0.03, r[2])), Min(by + 0.97, Max(by + 0.03, r[3])), Min(bz + 0.97, Max(bz + 0.03, r[4]))], r[5], d]
         }
     }
     return IsObject(best) ? [best[1], best[2]] : ""
@@ -144,7 +151,9 @@ PrecisionStep() {
     aimed := (Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5) || PrecisionHit()
     PrecisionLog("pick " key " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
         . " onBlock=" (onBlock ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
-    if onBlock && aimed {
+    ; The hit particle means the game itself says the crosshair is on the target, so then mine what the crosshair is on.
+    hitOnWanted := PrecisionHit() && IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"]
+    if (onBlock && aimed) || hitOnWanted {
         PrecisionTries := 0
         ModMine(cb)
         return true
@@ -156,7 +165,7 @@ PrecisionStep() {
         return false
     }
     SetState("AIMING AT TARGET")
-    ModTurnBy(a[1] + Random(-15, 15) / 100, a[2] + Random(-15, 15) / 100, Random(94, 100) / 100)
+    ModTurnBy(a[1] + Random(-10, 10) / 100, a[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
     Sleep Random(ModSettleMs[1], ModSettleMs[2])
     return true
 }
