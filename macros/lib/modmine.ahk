@@ -346,6 +346,19 @@ ModMine(cb) {
                 Sleep Random(25, 70)
                 return
             }
+            ; The target sits on the block being mined (where the game usually puts it): move the crosshair onto it
+            ; while the click stays held, so the +30 % applies to this block and not only to the next one.
+            if IsObject(pr) && !PrecisionHit() {
+                cam := BlocksCamera()
+                if IsObject(cam) {
+                    pa := ModAngles(cam, pr[2][1], pr[2][2], pr[2][3])
+                    if (Abs(pa[1]) > 0.5 || Abs(pa[2]) > 0.5) && Abs(pa[1]) < 25 && Abs(pa[2]) < 25 {
+                        SetState("MINING  AIMING AT TARGET")
+                        ModTurnBy(pa[1] + Random(-10, 10) / 100, pa[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
+                        nextPrecCheck := A_TickCount + 90
+                    }
+                }
+            }
         }
         m := ModRead()
         if !IsObject(m)
