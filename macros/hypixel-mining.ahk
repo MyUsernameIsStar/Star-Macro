@@ -4,7 +4,7 @@
 ; @game: Minecraft
 ; @category: Minecraft macro
 ; @desc: Finds mithril, aims like a human and mines on.
-; @version: v2.8
+; @version: v2.9
 ; @color: 8A5A14
 ; @icon: MINE
 ; @order: 3
@@ -12,6 +12,7 @@
 #Include "%A_ScriptDir%\lib\blockreader.ahk"
 #Include "%A_ScriptDir%\lib\modlink.ahk"
 #Include "%A_ScriptDir%\lib\blocks.ahk"
+#Include "%A_ScriptDir%\lib\particles.ahk"
 #Include "%A_ScriptDir%\lib\modmine.ahk"
 CoordMode "Mouse", "Screen"
 

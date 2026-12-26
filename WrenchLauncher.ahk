@@ -23,7 +23,7 @@
 ; with the version.txt next to the new exe. UpdateBaseUrl is YOUR download folder and is not set yet:
 ; with GitHub releases it looks like "https://github.com/OWNER/REPO/releases/latest/download".
 ; The folder must hold WrenchMacros.exe and version.txt (build.bat makes version.txt).
-AppVersion    := "1.0.31"
+AppVersion    := "1.0.32"
 ; Raise TosVersion when the warning text below changes: everybody then has to accept it again.
 TosVersion    := 1
 TosWaitSec    := 15

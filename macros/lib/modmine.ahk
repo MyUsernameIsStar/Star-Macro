@@ -180,6 +180,8 @@ ModLoop() {
         cb := ModBlock()
         if IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] {
             searchFails := 0
+            if PrecisionRefine(cb)
+                continue
             ModMine(cb)
             continue
         }
@@ -281,7 +283,8 @@ ModAim(row) {
         cam := BlocksCamera()
         if !IsObject(cam)
             return
-        a := ModAngles(cam, row[7], row[8], row[9])
+        pt := PrecisionPoint(row[2] + 0.5, row[3] + 0.5, row[4] + 0.5)
+        a := IsObject(pt) ? ModAngles(cam, pt[1], pt[2], pt[3]) : ModAngles(cam, row[7], row[8], row[9])
         ; closer than a degree or so is on the face; the face is much bigger than that
         if Abs(a[1]) <= 0.8 && Abs(a[2]) <= 0.8 {
             ModArrived(row)
