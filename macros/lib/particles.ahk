@@ -19,6 +19,7 @@ PrecisionLogLast := 0
 PrecisionSkip := Map()
 PrecisionTryKey := ""
 PrecisionTries := 0
+PrecisionReactKey := ""
 
 NowEpochMs() {
     ft := Buffer(8, 0)
@@ -90,6 +91,15 @@ PrecisionLog(text) {
     try FileAppend(FormatTime(, "HH:mm:ss") " " text "`n", PrecisionLogFile, "UTF-8-RAW")
 }
 
+; One coordinate of the aim spot. Along the block's face (coordinate inside the block's range) it is kept at least
+; 0.12 away from the block's edges, so a target at the very edge does not pull the crosshair onto the neighbor block.
+; The coordinate that points out of the face (the particle floats outside the cube) is left as it is.
+PrecisionInset(b, p) {
+    if p < b || p > b + 1
+        return p
+    return Min(b + 0.88, Max(b + 0.12, p))
+}
+
 ; The newest target particle that sits on a mineable block (green on the overlay) within reach: [row, [x, y, z]], or "".
 ; The game puts the target on one particular ore block, so the macro goes to that block, not the other way round.
 ; A block that could not be put under the crosshair a few times in a row is skipped for a few seconds.
@@ -124,14 +134,27 @@ PrecisionPick() {
             if d > 0.35
                 continue
             if !IsObject(best) || r[5] < best[3] || (r[5] = best[3] && d < best[4])
-                best := [row, [r[2], r[3], r[4]], r[5], d]
+                best := [row, [PrecisionInset(bx, r[2]), PrecisionInset(by, r[3]), PrecisionInset(bz, r[4])], r[5], d]
         }
     }
     return IsObject(best) ? [best[1], best[2], best[3]] : ""
 }
 
-; One step toward mining the block that holds the target particle. Returns true when it did something (turned, or
-; mined), false when there is no target particle on a mineable block, so the normal block choice goes on.
+; A new target gets a short human reaction time before the view moves (once per target, not on every step).
+PrecisionReact(key) {
+    global PrecisionReactKey
+    if key = PrecisionReactKey
+        return
+    PrecisionReactKey := key
+    Sleep Random(70, 170)
+}
+
+; One step toward mining the block that holds the target particle. Returns true when it did something (turned, walked,
+; or mined), false when there is no target particle on a mineable block, so the normal block choice goes on.
+; The target spot can sit so near an edge that the crosshair lands on the neighbor block, and it can be a bit past
+; the reach: so when the view is on the spot, whatever mineable block the crosshair is on gets mined (and the target's
+; own block is left alone for 3 seconds, so the mining is not cut short for it), and when that block is too far, the
+; macro walks toward it.
 PrecisionStep() {
     global running, ModNextKey, PrecisionSkip, PrecisionTryKey, PrecisionTries
     pr := PrecisionPick()
@@ -144,19 +167,25 @@ PrecisionStep() {
         PrecisionTries := 0
     }
     ModNextKey := key
+    PrecisionReact(key)
     cam := BlocksCamera()
     if !IsObject(cam)
         return false
     a := ModAngles(cam, pt[1], pt[2], pt[3])
     cb := ModBlock()
-    onBlock := IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"] && cb["x"] = row[2] && cb["y"] = row[3] && cb["z"] = row[4]
+    wantedUnder := IsObject(cb) && IsWantedId(cb["id"])
     aimed := (Abs(a[1]) <= 0.5 && Abs(a[2]) <= 0.5) || PrecisionHit()
     PrecisionLog("pick " key " particleAgeMs=" pr[3] " point=" Round(pt[1], 2) "," Round(pt[2], 2) "," Round(pt[3], 2) " turn=" Round(a[1], 2) "," Round(a[2], 2)
-        . " onBlock=" (onBlock ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
-    ; The hit particle means the game itself says the crosshair is on the target, so then mine what the crosshair is on.
-    hitOnWanted := PrecisionHit() && IsObject(cb) && IsWantedId(cb["id"]) && cb["inreach"]
-    if (onBlock && aimed) || hitOnWanted {
+        . " under=" (wantedUnder ? cb["x"] "," cb["y"] "," cb["z"] : "no") " inreach=" (wantedUnder && cb["inreach"] ? 1 : 0) " hit=" (PrecisionHit() ? 1 : 0) " tries=" PrecisionTries)
+    if aimed && wantedUnder {
         PrecisionTries := 0
+        if !cb["inreach"] {
+            SetState("APPROACHING TARGET")
+            Approach()
+            return true
+        }
+        if (cb["x"] "," cb["y"] "," cb["z"]) != key
+            PrecisionSkip[key] := A_TickCount + 3000
         ModMine(cb)
         return true
     }
@@ -167,7 +196,7 @@ PrecisionStep() {
         return false
     }
     SetState("AIMING AT TARGET")
-    ModTurnBy(a[1] + Random(-10, 10) / 100, a[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
+    ModTurnBy(a[1] + Random(-25, 25) / 100, a[2] + Random(-25, 25) / 100, Random(92, 100) / 100)
     Sleep Random(ModSettleMs[1], ModSettleMs[2])
     return true
 }

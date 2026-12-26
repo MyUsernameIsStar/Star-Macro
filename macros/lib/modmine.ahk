@@ -346,7 +346,8 @@ ModMine(cb) {
                 pa := ModAngles(cam, pp[1], pp[2], pp[3])
                 if (Abs(pa[1]) > 0.5 || Abs(pa[2]) > 0.5) && Abs(pa[1]) < 25 && Abs(pa[2]) < 25 {
                     SetState("MINING  AIMING AT TARGET")
-                    ModTurnBy(pa[1] + Random(-10, 10) / 100, pa[2] + Random(-10, 10) / 100, Random(98, 100) / 100)
+                    PrecisionReact(x "," y "," z)
+                    ModTurnBy(pa[1] + Random(-25, 25) / 100, pa[2] + Random(-25, 25) / 100, Random(92, 100) / 100)
                 }
             }
         }
