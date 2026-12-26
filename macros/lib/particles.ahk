@@ -13,6 +13,9 @@ PrecisionHitType := "minecraft:happy_villager"
 PrecisionMaxAgeMs := 1500
 PrecisionHitAgeMs := 500
 PrecisionFile := A_AppData "\WrenchMacros\mc_particles.txt"
+PrecisionLogFile := A_AppData "\WrenchMacros\precision_log.txt"
+PrecisionLogLines := 0
+PrecisionLogLast := 0
 
 NowEpochMs() {
     ft := Buffer(8, 0)
@@ -81,6 +84,7 @@ PrecisionRefine(cb) {
         return false
     cx := cb["x"] + 0.5, cy := cb["y"] + 0.5, cz := cb["z"] + 0.5
     moved := false
+    PrecisionLog(cb)
     Loop 4 {
         if !running
             return moved
@@ -99,4 +103,36 @@ PrecisionRefine(cb) {
         Sleep Random(ModSettleMs[1], ModSettleMs[2])
     }
     return moved
+}
+
+; Diagnostics for tuning: at most two lines a second, 400 lines in all, into precision_log.txt. Says what the macro saw
+; of the particle file when it was about to aim: the block, how many rows, how many target-type rows, and how far (in
+; blocks, largest coordinate difference from the block center) and how old the closest target-type row was.
+PrecisionLog(cb) {
+    global PrecisionLogFile, PrecisionLogLines, PrecisionLogLast, PrecisionType, PrecisionMaxAgeMs
+    if PrecisionLogLines >= 400 || A_TickCount - PrecisionLogLast < 500
+        return
+    PrecisionLogLast := A_TickCount
+    PrecisionLogLines++
+    cx := cb["x"] + 0.5, cy := cb["y"] + 0.5, cz := cb["z"] + 0.5
+    rows := PrecisionRows()
+    n := 0, bestD := "", bestAge := "", bestType := "", bestD2 := ""
+    for r in rows {
+        d := Max(Abs(r[2] - cx), Abs(r[3] - cy), Abs(r[4] - cz))
+        if r[1] = PrecisionType {
+            n++
+            if bestD = "" || d < bestD
+                bestD := d, bestAge := r[5]
+        }
+        if bestType = "" || d < bestD2 {
+            bestD2 := d
+            bestType := r[1]
+        }
+    }
+    line := FormatTime(, "HH:mm:ss") " block=" cb["id"] " " cb["x"] "," cb["y"] "," cb["z"]
+        . " rows=" rows.Length " targetRows=" n
+        . " closestTarget=" (bestD = "" ? "none" : Round(bestD, 2) " age=" bestAge)
+        . " closestAny=" (bestType = "" ? "none" : bestType " " Round(bestD2, 2))
+        . " hit=" (PrecisionHit() ? 1 : 0) "`n"
+    try FileAppend(line, PrecisionLogFile, "UTF-8-RAW")
 }
