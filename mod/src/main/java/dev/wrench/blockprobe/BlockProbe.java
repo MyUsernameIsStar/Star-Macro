@@ -92,6 +92,10 @@ public final class BlockProbe implements ClientModInitializer {
     private static final float EDGE_WIDTH = 2.0F;
     private static final float LINE_WIDTH = 3.0F;
     private static final int MAX_DRAWN_ROWS = 220;
+    private static final String PARTICLE_TARGET_TYPE = "minecraft:crit";
+    private static final long PARTICLE_SHOWN_MS = 1500;
+    private static final int COLOR_PARTICLE = 0xFFFF2BFF;
+    private static final float PARTICLE_DOT_SIZE = 9.0F;
     private volatile List<Row> drawRows = List.of();
     private volatile boolean overlayOn = true;
     private volatile BlockPos nextTarget = null;
@@ -321,6 +325,13 @@ public final class BlockProbe implements ClientModInitializer {
             GizmoStyle red = GizmoStyle.strokeAndFill(COLOR_EDGE, EDGE_WIDTH, COLOR_RED_FILL);
             for (Row r : drawRows) {
                 Gizmos.cuboid(new BlockPos(r.x(), r.y(), r.z()), r.kind() == 'G' ? green : red);
+            }
+            // Where the mod thinks the Precision Mining target is: a magenta dot on every crit particle of the last 1.5 s.
+            long nowMs = System.currentTimeMillis();
+            for (ParticleLog.Entry e : ParticleLog.recent(nowMs, PARTICLE_SHOWN_MS)) {
+                if (e.type().equals(PARTICLE_TARGET_TYPE)) {
+                    Gizmos.point(new Vec3(e.x(), e.y(), e.z()), COLOR_PARTICLE, PARTICLE_DOT_SIZE).setAlwaysOnTop();
+                }
             }
             BlockPos next = nextTarget;
             if (next != null) {
