@@ -73,3 +73,20 @@ jobs:
           javap -p -c -cp "$ALL" net.minecraft.gizmos.CuboidGizmo 2>&1 | grep -E "^  (public|private)|invoke" | head -80
           echo "=================== LevelRenderer gizmo use"
           javap -p -c -cp "$ALL" net.minecraft.client.renderer.LevelRenderer 2>&1 | grep -iE "gizmo|^  (public|private).*(render|extract)" | head -80
+      - name: Print particle details
+        run: |
+          set +e
+          ALL=$(find / -name '*.jar' 2>/dev/null | grep -E '\.gradle/caches/(modules-2|fabric-loom)' | grep -v sources | tr '\n' ':')
+          for c in net.minecraft.client.particle.ParticleEngine net.minecraft.client.particle.Particle \
+                   net.minecraft.client.particle.SingleQuadParticle net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket \
+                   net.minecraft.core.particles.ParticleOptions net.minecraft.core.particles.ParticleType \
+                   net.minecraft.core.particles.SimpleParticleType net.minecraft.core.particles.ColorParticleOption; do
+            echo "=================== $c"
+            javap -p -cp "$ALL" "$c" 2>&1 | head -120
+          done
+          echo "=================== ClientPacketListener particle methods"
+          javap -p -cp "$ALL" net.minecraft.client.multiplayer.ClientPacketListener 2>&1 | grep -i particle
+          echo "=================== ClientLevel particle methods"
+          javap -p -cp "$ALL" net.minecraft.client.multiplayer.ClientLevel 2>&1 | grep -i particle
+          echo "=================== handleParticleEvent bytecode"
+          javap -p -c -cp "$ALL" net.minecraft.client.multiplayer.ClientPacketListener 2>&1 | awk '/handleParticleEvent/{f=1} f{print} /return/{if(f){exit}}' | head -60
