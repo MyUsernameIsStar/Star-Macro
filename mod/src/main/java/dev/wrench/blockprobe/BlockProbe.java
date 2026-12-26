@@ -283,15 +283,24 @@ public final class BlockProbe implements ClientModInitializer {
     private int particleTypesTicks = 0;
 
     /**
-     * mc_particles.txt: "v=1;t=..;n=.." then one row per recent particle packet: type,color,x,y,z,count,ageMs.
+     * mc_particles.txt: "v=1;t=..;n=.." then one row per recent particle packet:
+     * type,color,x,y,z,count,ageMs,bx,by,bz,status. The last four say which block a target particle belongs to (the
+     * solid block whose cube is nearest to it, within 0.35) and its status now: M mineable (in mc_wanted.txt),
+     * B bedrock, X some other block, A no block found; "0,0,0,-" for particles of other types.
      * mc_particle_types.txt: a running tally per type and color since the game started (to see what an effect is).
      */
     private void writeParticles(long now, boolean force) {
         List<ParticleLog.Entry> recent = ParticleLog.recent(now, PARTICLE_KEEP_MS);
         StringBuilder sb = new StringBuilder(recent.size() * 60 + 48);
+        ClientLevel level = Minecraft.getInstance().level;
         for (ParticleLog.Entry e : recent) {
+            // the block the particle belongs to and its status right now, so a block that was just mined (bedrock) is
+            // known as not mineable even while its particle is still around
+            String blockInfo = e.type().equals(PARTICLE_TARGET_TYPE) && level != null
+                    ? particleBlock(level, e.x(), e.y(), e.z()) : "0,0,0,-";
             sb.append(e.type()).append(',').append(e.color())
-                    .append(String.format(Locale.ROOT, ",%.3f,%.3f,%.3f,%d,%d\n", e.x(), e.y(), e.z(), e.count(), now - e.time()));
+                    .append(String.format(Locale.ROOT, ",%.3f,%.3f,%.3f,%d,%d,%s\n",
+                            e.x(), e.y(), e.z(), e.count(), now - e.time(), blockInfo));
         }
         String rows = sb.toString();
         // the ages change every tick, so rewrite when the set changed or every 100 ms
@@ -309,6 +318,41 @@ public final class BlockProbe implements ClientModInitializer {
                 write(particleTypesTmp, particleTypesFile, tally);
             }
         }
+    }
+
+    private String particleBlock(ClientLevel level, double px, double py, double pz) {
+        int fx = (int) Math.floor(px);
+        int fy = (int) Math.floor(py);
+        int fz = (int) Math.floor(pz);
+        double best = Double.MAX_VALUE;
+        BlockPos bestPos = null;
+        BlockState bestState = null;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    BlockPos p = new BlockPos(fx + dx, fy + dy, fz + dz);
+                    BlockState st = level.getBlockState(p);
+                    if (st.isAir()) {
+                        continue;
+                    }
+                    double ex = Math.max(Math.max(p.getX() - px, 0.0), px - (p.getX() + 1));
+                    double ey = Math.max(Math.max(p.getY() - py, 0.0), py - (p.getY() + 1));
+                    double ez = Math.max(Math.max(p.getZ() - pz, 0.0), pz - (p.getZ() + 1));
+                    double d = Math.sqrt(ex * ex + ey * ey + ez * ez);
+                    if (d < best) {
+                        best = d;
+                        bestPos = p;
+                        bestState = st;
+                    }
+                }
+            }
+        }
+        if (bestPos == null || best > 0.35) {
+            return "0,0,0,A";
+        }
+        String name = nameOf(bestState.getBlock());
+        char status = wanted.contains(name) ? 'M' : name.equals("bedrock") ? 'B' : 'X';
+        return bestPos.getX() + "," + bestPos.getY() + "," + bestPos.getZ() + "," + status;
     }
 
     // ---------------------------------------------------------------- overlay

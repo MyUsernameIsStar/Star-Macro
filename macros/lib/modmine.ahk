@@ -337,8 +337,10 @@ ModMine(cb) {
         Sleep Random(10, 20)
         ; The Precision Mining target on the block being mined: looked at on every pass (about every 15 ms) and read
         ; straight from the particle file, so the view moves the moment the X appears and the block is not gone yet.
+        ; Only while the block is still mineable: once it is bedrock (red) the particles mean nothing, the block is done.
         pp := PrecisionPoint(x + 0.5, y + 0.5, z + 0.5, 0.85)
-        if IsObject(pp) && !PrecisionHit() {
+        bq := IsObject(pp) ? ModBlock() : ""
+        if IsObject(pp) && IsObject(bq) && bq["id"] != "bedrock" && !PrecisionHit() {
             cam := BlocksCamera()
             if IsObject(cam) {
                 pa := ModAngles(cam, pp[1], pp[2], pp[3])

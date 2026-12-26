@@ -45,9 +45,10 @@ PrecisionRows() {
     out := []
     for line in StrSplit(SubStr(txt, nl + 1), "`n", "`r") {
         f := StrSplit(line, ",")
-        if f.Length != 7 || !IsNumber(f[3]) || !IsNumber(f[4]) || !IsNumber(f[5]) || !IsInteger(f[7])
+        if f.Length != 11 || !IsNumber(f[3]) || !IsNumber(f[4]) || !IsNumber(f[5]) || !IsInteger(f[7])
             continue
-        out.InsertAt(1, [f[1], Number(f[3]), Number(f[4]), Number(f[5]), Integer(f[7]) + Max(0, fileAge)])
+        ; [type, x, y, z, ageMs, blockStatus]: M mineable now, B bedrock, X other block, A none, - not a target type
+        out.InsertAt(1, [f[1], Number(f[3]), Number(f[4]), Number(f[5]), Integer(f[7]) + Max(0, fileAge), f[11]])
     }
     return out
 }
@@ -59,7 +60,7 @@ PrecisionPoint(cx, cy, cz, maxCheb := 0.8) {
         return ""
     best := ""
     for r in PrecisionRows() {
-        if r[1] != PrecisionType || r[5] > PrecisionMaxAgeMs
+        if r[1] != PrecisionType || r[5] > PrecisionMaxAgeMs || r[6] != "M"
             continue
         if Max(Abs(r[2] - cx), Abs(r[3] - cy), Abs(r[4] - cz)) > maxCheb
             continue
@@ -101,7 +102,7 @@ PrecisionPick() {
         return ""
     best := ""
     for r in PrecisionRows() {
-        if r[1] != PrecisionType || r[5] > PrecisionMaxAgeMs
+        if r[1] != PrecisionType || r[5] > PrecisionMaxAgeMs || r[6] != "M"
             continue
         if Sqrt((r[2] - cam["x"]) ** 2 + (r[3] - cam["y"]) ** 2 + (r[4] - cam["z"]) ** 2) > ModReach
             continue
