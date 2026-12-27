@@ -4,14 +4,14 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Colorbot on the player outline; mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.7
+; @version: v0.8
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
 #Include "%A_ScriptDir%\lib\overlay.ahk"
 SendMode "Event"
 SetKeyDelay 0, 0
-SetMouseDelay 10
+SetMouseDelay -1
 
 ; ---- Keys ---------------------------------------------------------------------------------
 KnifeKey   := "3"     ; hotbar slot of the knife
@@ -32,9 +32,8 @@ AutoEveryMs   := 0              ; 0 = the sequence only runs on its key; above 0
 AimAt         := "center"       ; "center" = middle of the Roblox window (crosshair), "mouse" = where the mouse pointer is
 ScanRadius    := 20             ; the box searched is (2 * this + 1) pixels wide and high, around the aim point
 Tolerance     := 45             ; each of red, green and blue may differ from the picked color by this much
-MinPixels     := 3              ; so many matching pixels in the box count as "on a player" (a single stray pixel does not)
-FirePollMs    := 15             ; how often the box is searched while armed
-FireDelayMs   := [40, 90]       ; between seeing the outline and the shot starting
+MinPixels     := 1              ; so many matching pixels in the box count as "on a player" (raise it if stray pixels set it off)
+FirePollMs    := 10             ; how often the box is searched while armed
 HoldGraceMs   := 60             ; after the last match the button stays down this long, so a flickering outline does not chop the shot
 
 armed := false
@@ -137,7 +136,7 @@ PickColor() {
     targetColor := best
     hex := Format("0x{:06X}", best)
     IniWrite hex, ColorIni, "Outline", "color"
-    Note "outline color set to " hex " (tolerance " Tolerance ", at least " MinPixels " pixels in the box)"
+    Note "outline color set to " hex " (tolerance " Tolerance ", at least " MinPixels " pixel(s) in the box)"
     if armed
         SetTimer TriggerTick, FirePollMs
 }
@@ -177,8 +176,8 @@ OutlineAtAim() {
     return false
 }
 
-; Always on while armed: the left button is held down while the outline is at the aim point and let go a moment after
-; it is gone. Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
+; Always on while armed: the shot starts in the same tick the outline is seen (no delay), the left button stays down while
+; the outline is at the aim point and is let go a moment after it is gone. Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
 TriggerTick() {
     global firing, lastMatch
     if !armed
@@ -191,17 +190,14 @@ TriggerTick() {
         ReleaseFire()
         return
     }
-    if OutlineAtAim()
+    if OutlineAtAim() {
         lastMatch := A_TickCount
-    else if firing && A_TickCount - lastMatch > HoldGraceMs
+        if !firing {
+            Click "Down"
+            firing := true
+        }
+    } else if firing && A_TickCount - lastMatch > HoldGraceMs
         ReleaseFire()
-    if !firing && A_TickCount - lastMatch <= HoldGraceMs && lastMatch > 0 {
-        Sleep Random(FireDelayMs[1], FireDelayMs[2])
-        if busy || !OutlineAtAim()
-            return
-        Click "Down"
-        firing := true
-    }
 }
 
 ReleaseFire() {
