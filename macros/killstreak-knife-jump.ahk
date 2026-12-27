@@ -4,7 +4,7 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Knife on 3, double jump, back to the weapon on 1.
-; @version: v0.1
+; @version: v0.2
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -34,7 +34,7 @@ OnExit(Cleanup)
 Overlay_Init("Killstreak Knife Jump", WinMatch, [
     Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
     Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
-    Map("id", "run", "label", "Run sequence", "default", "F6", "fn", Trigger, "show", true)])
+    Map("id", "run", "label", "Run sequence", "default", "XButton1", "fn", Trigger, "show", true)])
 SetState("Runs: 0")
 
 Ready() => armed && WinActive(WinMatch)
