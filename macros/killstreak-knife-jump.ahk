@@ -3,8 +3,8 @@
 ; @name: Killstreak Knife Jump
 ; @game: Roblox
 ; @category: Roblox macro
-; @desc: Mouse 4: knife on 3, double jump, weapon on 1, then fire while the bar is green.
-; @version: v0.5
+; @desc: Always-on triggerbot on the green bar; mouse 4: knife on 3, double jump, weapon on 1.
+; @version: v0.6
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -25,7 +25,7 @@ EquipWaitMs   := [90, 160]      ; after the knife key, before the first jump (th
 JumpGapMs     := [150, 240]     ; between the first and the second jump press: the second one has to land in the air
 LandWaitMs    := [120, 220]     ; after the second jump press, before going back to the weapon
 AutoEveryMs   := 0              ; 0 = only when the sequence key is pressed; above 0 = also on its own every N ms while armed
-FirePollMs    := [15, 25]       ; how often the bar spot is looked at while mouse 4 is held
+FirePollMs    := 20             ; how often the bar spot is looked at while armed
 FireDelayMs   := [40, 90]       ; between the bar turning green and the shot starting
 WatchRadius   := 2              ; the spot is a square of (2 * this + 1) pixels, so the mouse does not have to sit on one exact pixel
 GreenMin      := 120            ; a pixel counts as green when its green part is at least this high ...
@@ -34,6 +34,7 @@ GreenRatio    := 1.6            ; ... and at least this many times its red and i
 armed := false
 busy := false
 runs := 0
+firing := false
 WatchIni := A_AppData "\WrenchMacros\killstreak.ini"
 DirCreate A_AppData "\WrenchMacros"
 watchX := Integer(IniRead(WatchIni, "Watch", "x", "-1"))
@@ -65,14 +66,18 @@ Start() {
     SetStatus(true)
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
+    if watchX >= 0
+        SetTimer TriggerTick, FirePollMs
     Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
-        . (watchX >= 0 ? ", fires while the bar is green" : ", no bar spot set: " Overlay_KeyOf("watch") " sets it") ")"
+        . (watchX >= 0 ? ", shoots while the bar is green" : ", no bar spot set: " Overlay_KeyOf("watch") " sets it") ")"
 }
 
 Stop(reason) {
     global armed
     armed := false
     SetTimer AutoTick, 0
+    SetTimer TriggerTick, 0
+    ReleaseFire()
     ReleaseKeys()
     SetStatus(false)
     Note "killstreak macro OFF: " reason
@@ -97,6 +102,8 @@ SetWatch() {
     IniWrite x, WatchIni, "Watch", "x"
     IniWrite y, WatchIni, "Watch", "y"
     Note "bar spot set at " x "," y " (color there now: " Format("0x{:06X}", PixelGetColor(x, y)) ")"
+    if armed
+        SetTimer TriggerTick, FirePollMs
 }
 
 IsGreen(c) {
@@ -115,8 +122,7 @@ SpotIsGreen() {
     return false
 }
 
-; Mouse 4 pressed: knife, double jump, weapon. Then, as long as mouse 4 stays held, the left button is held down while the
-; bar spot is green and let go when it is not.
+; Mouse 4 pressed: knife, double jump, weapon. The shooting is paused while this runs (TriggerTick).
 Trigger() {
     global armed, busy, runs
     if !armed {
@@ -130,9 +136,8 @@ Trigger() {
         return
     }
     busy := true
+    ReleaseFire()
     ok := RunSequence()
-    if ok && watchX >= 0
-        FireWhileGreen()
     busy := false
     if ok {
         runs++
@@ -160,26 +165,35 @@ RunSequence() {
     return Tap(WeaponKey)
 }
 
-; The run key without its modifiers, as GetKeyState wants it (mouse 4 is "XButton1").
-RunKeyName() => RegExReplace(Overlay_KeyOf("run"), "^(?:(?:Ctrl|Alt|Shift|Win)\+)+")
-
-; The weapon is out again and mouse 4 is still down: shoot while the spot is green.
-FireWhileGreen() {
-    firing := false
-    while GetKeyState(RunKeyName(), "P") && Ready() {
-        green := SpotIsGreen()
-        if green && !firing {
-            Sleep Random(FireDelayMs[1], FireDelayMs[2])
-            Click "Down"
-            firing := true
-        } else if !green && firing {
-            Click "Up"
-            firing := false
-        }
-        Sleep Random(FirePollMs[1], FirePollMs[2])
+; Always on while armed: the left button is held down while the bar spot is green and let go when it is not.
+; Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
+TriggerTick() {
+    global firing
+    if !armed
+        return
+    if !WinActive(WinMatch) {
+        Stop("Roblox lost focus")
+        return
     }
-    if firing
-        Click "Up"
+    if busy || !SpotIsGreen() {
+        ReleaseFire()
+        return
+    }
+    if !firing {
+        Sleep Random(FireDelayMs[1], FireDelayMs[2])
+        if busy || !SpotIsGreen()
+            return
+        Click "Down"
+        firing := true
+    }
+}
+
+ReleaseFire() {
+    global firing
+    if !firing
+        return
+    Click "Up"
+    firing := false
 }
 
 Tap(key) {
@@ -202,5 +216,6 @@ ReleaseKeys() {
 }
 
 Cleanup(*) {
+    ReleaseFire()
     ReleaseKeys()
 }
