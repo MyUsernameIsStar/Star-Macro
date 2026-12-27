@@ -3,14 +3,15 @@
 ; @name: Killstreak Knife Jump
 ; @game: Roblox
 ; @category: Roblox macro
-; @desc: Always-on triggerbot on the green bar; mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.6
+; @desc: Colorbot on the player outline; mouse 4: knife on 3, double jump, weapon on 1.
+; @version: v0.7
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
 #Include "%A_ScriptDir%\lib\overlay.ahk"
 SendMode "Event"
 SetKeyDelay 0, 0
+SetMouseDelay 10
 
 ; ---- Keys ---------------------------------------------------------------------------------
 KnifeKey   := "3"     ; hotbar slot of the knife
@@ -18,42 +19,63 @@ WeaponKey  := "1"     ; hotbar slot of the weapon
 JumpKey    := "Space"
 ; ------------------------------------------------------------------------------------------
 
-; Uncalibrated timing values: test them in the game and adjust.
+; Uncalibrated values: test them in the game and adjust.
 WinMatch      := "ahk_exe RobloxPlayerBeta.exe"   ; unverified for your Roblox install; use Window Spy to check
 KeyHoldMs     := [35, 70]       ; how long a key stays down
 EquipWaitMs   := [90, 160]      ; after the knife key, before the first jump (the knife has to be in hand)
 JumpGapMs     := [150, 240]     ; between the first and the second jump press: the second one has to land in the air
 LandWaitMs    := [120, 220]     ; after the second jump press, before going back to the weapon
-AutoEveryMs   := 0              ; 0 = only when the sequence key is pressed; above 0 = also on its own every N ms while armed
-FirePollMs    := 20             ; how often the bar spot is looked at while armed
-FireDelayMs   := [40, 90]       ; between the bar turning green and the shot starting
-WatchRadius   := 2              ; the spot is a square of (2 * this + 1) pixels, so the mouse does not have to sit on one exact pixel
-GreenMin      := 120            ; a pixel counts as green when its green part is at least this high ...
-GreenRatio    := 1.6            ; ... and at least this many times its red and its blue part (uncalibrated: check the color note)
+AutoEveryMs   := 0              ; 0 = the sequence only runs on its key; above 0 = also on its own every N ms while armed
+
+; The colorbot. The outline is thin, so the whole box around the aim point is searched for pixels of its color,
+; not one spot. The color is picked with the pick key (F8) while the mouse is on the outline.
+AimAt         := "center"       ; "center" = middle of the Roblox window (crosshair), "mouse" = where the mouse pointer is
+ScanRadius    := 20             ; the box searched is (2 * this + 1) pixels wide and high, around the aim point
+Tolerance     := 45             ; each of red, green and blue may differ from the picked color by this much
+MinPixels     := 3              ; so many matching pixels in the box count as "on a player" (a single stray pixel does not)
+FirePollMs    := 15             ; how often the box is searched while armed
+FireDelayMs   := [40, 90]       ; between seeing the outline and the shot starting
+HoldGraceMs   := 60             ; after the last match the button stays down this long, so a flickering outline does not chop the shot
 
 armed := false
 busy := false
 runs := 0
 firing := false
-WatchIni := A_AppData "\WrenchMacros\killstreak.ini"
+lastMatch := 0
+targetColor := -1
+ColorIni := A_AppData "\WrenchMacros\killstreak.ini"
 DirCreate A_AppData "\WrenchMacros"
-watchX := Integer(IniRead(WatchIni, "Watch", "x", "-1"))
-watchY := Integer(IniRead(WatchIni, "Watch", "y", "-1"))
-CoordMode "Pixel", "Screen"
+saved := IniRead(ColorIni, "Outline", "color", "")
+if RegExMatch(saved, "^0x[0-9A-Fa-f]{6}$")
+    targetColor := Integer(saved)
 CoordMode "Mouse", "Screen"
+CoordMode "Pixel", "Screen"
+
+boxSize := 2 * ScanRadius + 1
+gDcScreen := DllCall("GetDC", "Ptr", 0, "Ptr")
+gDcMem := DllCall("CreateCompatibleDC", "Ptr", gDcScreen, "Ptr")
+header := Buffer(40, 0)
+NumPut("UInt", 40, header, 0)
+NumPut("Int", boxSize, header, 4)
+NumPut("Int", -boxSize, header, 8)
+NumPut("UShort", 1, header, 12)
+NumPut("UShort", 32, header, 14)
+gBitmap := DllCall("CreateDIBSection", "Ptr", gDcScreen, "Ptr", header, "UInt", 0, "Ptr*", &bits := 0, "Ptr", 0, "UInt", 0, "Ptr")
+gBits := bits
+DllCall("SelectObject", "Ptr", gDcMem, "Ptr", gBitmap, "Ptr")
 
 OnExit(Cleanup)
 Overlay_Init("Killstreak Knife Jump", WinMatch, [
     Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
     Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
     Map("id", "run", "label", "Run sequence", "default", "XButton1", "fn", Trigger, "show", true),
-    Map("id", "watch", "label", "Set bar spot", "default", "F8", "fn", SetWatch, "show", true)])
+    Map("id", "pick", "label", "Pick outline color", "default", "F8", "fn", PickColor, "show", true)])
 SetState("Runs: 0")
 
 Ready() => armed && WinActive(WinMatch)
 
 Start() {
-    global armed
+    global armed, lastMatch
     if armed {
         Note "already armed (" Overlay_KeyOf("stop") " stops)"
         return
@@ -63,13 +85,14 @@ Start() {
         return
     }
     armed := true
+    lastMatch := 0
     SetStatus(true)
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
-    if watchX >= 0
+    if targetColor >= 0
         SetTimer TriggerTick, FirePollMs
     Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
-        . (watchX >= 0 ? ", shoots while the bar is green" : ", no bar spot set: " Overlay_KeyOf("watch") " sets it") ")"
+        . (targetColor >= 0 ? ", shoots when the outline is at the aim point" : ", no outline color yet: " Overlay_KeyOf("pick") " picks it") ")"
 }
 
 Stop(reason) {
@@ -92,34 +115,101 @@ AutoTick() {
     Trigger()
 }
 
-; Hover the mouse on the green part of the bar and press the key: the spot is remembered (also for the next start).
-; The note shows the color found there, so it can be checked against the threshold.
-SetWatch() {
-    global watchX, watchY
-    MouseGetPos &x, &y
-    watchX := x
-    watchY := y
-    IniWrite x, WatchIni, "Watch", "x"
-    IniWrite y, WatchIni, "Watch", "y"
-    Note "bar spot set at " x "," y " (color there now: " Format("0x{:06X}", PixelGetColor(x, y)) ")"
+; Hover the mouse on a pixel of the outline and press the key. The strongest color in a small square around the
+; pointer is taken (the outline is more vivid than what is behind it), saved for the next start, and shown in the note.
+PickColor() {
+    global targetColor
+    MouseGetPos &mx, &my
+    best := -1
+    bestScore := -1
+    Loop 7 {
+        dx := A_Index - 4
+        Loop 7 {
+            c := PixelGetColor(mx + dx, my + A_Index - 4)
+            r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
+            score := Max(r, g, b) - Min(r, g, b)
+            if score > bestScore {
+                bestScore := score
+                best := c
+            }
+        }
+    }
+    targetColor := best
+    hex := Format("0x{:06X}", best)
+    IniWrite hex, ColorIni, "Outline", "color"
+    Note "outline color set to " hex " (tolerance " Tolerance ", at least " MinPixels " pixels in the box)"
     if armed
         SetTimer TriggerTick, FirePollMs
 }
 
-IsGreen(c) {
-    r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
-    return g >= GreenMin && g >= r * GreenRatio && g >= b * GreenRatio
+; The aim point: the middle of the Roblox window, or the mouse pointer.
+AimPoint(&ax, &ay) {
+    if AimAt = "mouse" {
+        MouseGetPos &ax, &ay
+        return true
+    }
+    try {
+        WinGetClientPos &wx, &wy, &ww, &wh, WinMatch
+    } catch
+        return false
+    ax := wx + ww // 2
+    ay := wy + wh // 2
+    return true
 }
 
-SpotIsGreen() {
-    Loop 2 * WatchRadius + 1 {
-        dx := A_Index - 1 - WatchRadius
-        Loop 2 * WatchRadius + 1 {
-            if IsGreen(PixelGetColor(watchX + dx, watchY + A_Index - 1 - WatchRadius))
+; True when at least MinPixels pixels of the picked color (within Tolerance) are in the box around the aim point.
+OutlineAtAim() {
+    if !AimPoint(&ax, &ay)
+        return false
+    if !DllCall("BitBlt", "Ptr", gDcMem, "Int", 0, "Int", 0, "Int", boxSize, "Int", boxSize
+        , "Ptr", gDcScreen, "Int", ax - ScanRadius, "Int", ay - ScanRadius, "UInt", 0x40CC0020)
+        return false
+    tr := (targetColor >> 16) & 0xFF, tg := (targetColor >> 8) & 0xFF, tb := targetColor & 0xFF
+    found := 0
+    Loop boxSize * boxSize {
+        c := NumGet(gBits, (A_Index - 1) * 4, "UInt")
+        if Abs(((c >> 16) & 0xFF) - tr) <= Tolerance && Abs(((c >> 8) & 0xFF) - tg) <= Tolerance && Abs((c & 0xFF) - tb) <= Tolerance {
+            found++
+            if found >= MinPixels
                 return true
         }
     }
     return false
+}
+
+; Always on while armed: the left button is held down while the outline is at the aim point and let go a moment after
+; it is gone. Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
+TriggerTick() {
+    global firing, lastMatch
+    if !armed
+        return
+    if !WinActive(WinMatch) {
+        Stop("Roblox lost focus")
+        return
+    }
+    if busy {
+        ReleaseFire()
+        return
+    }
+    if OutlineAtAim()
+        lastMatch := A_TickCount
+    else if firing && A_TickCount - lastMatch > HoldGraceMs
+        ReleaseFire()
+    if !firing && A_TickCount - lastMatch <= HoldGraceMs && lastMatch > 0 {
+        Sleep Random(FireDelayMs[1], FireDelayMs[2])
+        if busy || !OutlineAtAim()
+            return
+        Click "Down"
+        firing := true
+    }
+}
+
+ReleaseFire() {
+    global firing
+    if !firing
+        return
+    Click "Up"
+    firing := false
 }
 
 ; Mouse 4 pressed: knife, double jump, weapon. The shooting is paused while this runs (TriggerTick).
@@ -165,37 +255,6 @@ RunSequence() {
     return Tap(WeaponKey)
 }
 
-; Always on while armed: the left button is held down while the bar spot is green and let go when it is not.
-; Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
-TriggerTick() {
-    global firing
-    if !armed
-        return
-    if !WinActive(WinMatch) {
-        Stop("Roblox lost focus")
-        return
-    }
-    if busy || !SpotIsGreen() {
-        ReleaseFire()
-        return
-    }
-    if !firing {
-        Sleep Random(FireDelayMs[1], FireDelayMs[2])
-        if busy || !SpotIsGreen()
-            return
-        Click "Down"
-        firing := true
-    }
-}
-
-ReleaseFire() {
-    global firing
-    if !firing
-        return
-    Click "Up"
-    firing := false
-}
-
 Tap(key) {
     if !Ready()
         return false
@@ -218,4 +277,7 @@ ReleaseKeys() {
 Cleanup(*) {
     ReleaseFire()
     ReleaseKeys()
+    DllCall("DeleteObject", "Ptr", gBitmap)
+    DllCall("DeleteDC", "Ptr", gDcMem)
+    DllCall("ReleaseDC", "Ptr", 0, "Ptr", gDcScreen)
 }
