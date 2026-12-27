@@ -4,7 +4,7 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.11
+; @version: v0.12
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -145,7 +145,7 @@ PickColor() {
 }
 
 ; Left Alt (the key still reaches the game): switches the hidden extra on or off. It needs a picked color.
-SecretToggle() {
+SecretToggle(*) {
     global tbOn
     if tbOn {
         tbOn := false
