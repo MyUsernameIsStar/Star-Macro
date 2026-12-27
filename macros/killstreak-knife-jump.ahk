@@ -3,8 +3,8 @@
 ; @name: Killstreak Knife Jump
 ; @game: Roblox
 ; @category: Roblox macro
-; @desc: Colorbot on the player outline; mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.10
+; @desc: Mouse 4: knife on 3, double jump, weapon on 1.
+; @version: v0.11
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -27,16 +27,17 @@ JumpGapMs     := [150, 240]     ; between the first and the second jump press: t
 LandWaitMs    := [120, 220]     ; after the second jump press, before going back to the weapon
 AutoEveryMs   := 0              ; 0 = the sequence only runs on its key; above 0 = also on its own every N ms while armed
 
-; The colorbot. The outline is thin, so the whole box around the aim point is searched for pixels of its color,
-; not one spot. The color is picked with the pick key (F8) while the mouse is on the outline.
+; The hidden extra (not in the overlay, its keys can not be changed there): Left Alt switches it on and off. It looks for
+; the picked color only right on the crosshair: a small box around the aim point, a few pixels wide. The color is picked
+; with F8 while the mouse is on the thing to look for.
+AltBeep       := true           ; a short beep when Left Alt switches it on (high) or off (low); false = silent
 AimAt         := "center"       ; "center" = middle of the Roblox window (crosshair), "mouse" = where the mouse pointer is
-ScanRadius    := 20             ; the box searched is (2 * this + 1) pixels wide and high, around the aim point
+ScanRadius    := 3              ; the box searched is (2 * this + 1) pixels wide and high, around the aim point: only the crosshair
 Tolerance     := 45             ; each of red, green and blue may differ from the picked color by this much
-MinPixels     := 1              ; so many matching pixels in the box count as "on a player" (raise it if stray pixels set it off)
+MinPixels     := 1              ; so many matching pixels in the box count as a hit (raise it if stray pixels set it off)
 FirePollMs    := 3              ; pause between two searches of the box while armed (a search itself also takes a few ms)
 HoldGraceMs   := 450            ; after the last match the button stays down this long: an automatic weapon keeps firing through
-                                ; recoil, muzzle flash and hit effects that hide the outline for a moment
-HoldRadius    := 60             ; while the button is held the box is this big (recoil moves the crosshair off the player)
+                                ; recoil, muzzle flash and hit effects that hide the color for a moment
 
 armed := false
 busy := false
@@ -44,6 +45,7 @@ runs := 0
 firing := false
 lastMatch := 0
 loopOn := false
+tbOn := false
 targetColor := -1
 ColorIni := A_AppData "\WrenchMacros\killstreak.ini"
 DirCreate A_AppData "\WrenchMacros"
@@ -53,7 +55,7 @@ if RegExMatch(saved, "^0x[0-9A-Fa-f]{6}$")
 CoordMode "Mouse", "Screen"
 CoordMode "Pixel", "Screen"
 
-boxSize := 2 * Max(ScanRadius, HoldRadius) + 1   ; the picture is made for the bigger box
+boxSize := 2 * ScanRadius + 1
 gDcScreen := DllCall("GetDC", "Ptr", 0, "Ptr")
 gDcMem := DllCall("CreateCompatibleDC", "Ptr", gDcScreen, "Ptr")
 header := Buffer(40, 0)
@@ -71,7 +73,10 @@ Overlay_Init("Killstreak Knife Jump", WinMatch, [
     Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
     Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
     Map("id", "run", "label", "Run sequence", "default", "XButton1", "fn", Trigger, "show", true),
-    Map("id", "pick", "label", "Pick outline color", "default", "F8", "fn", PickColor, "show", true)])
+    Map("id", "pick", "label", "Pick", "default", "F8", "fn", PickColor, "show", false)])
+HotIf (*) => WinActive(WinMatch)
+Hotkey "~LAlt", SecretToggle
+HotIf
 SetState("Runs: 0")
 
 Ready() => armed && WinActive(WinMatch)
@@ -91,15 +96,13 @@ Start() {
     SetStatus(true)
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
-    if targetColor >= 0
-        StartTriggerLoop()
-    Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
-        . (targetColor >= 0 ? ", shoots when the outline is at the aim point" : ", no outline color yet: " Overlay_KeyOf("pick") " picks it") ")"
+    Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops)"
 }
 
 Stop(reason) {
-    global armed
+    global armed, tbOn
     armed := false
+    tbOn := false
     SetTimer AutoTick, 0
     ReleaseFire()
     ReleaseKeys()
@@ -138,9 +141,28 @@ PickColor() {
     targetColor := best
     hex := Format("0x{:06X}", best)
     IniWrite hex, ColorIni, "Outline", "color"
-    Note "outline color set to " hex " (tolerance " Tolerance ", at least " MinPixels " pixel(s) in the box)"
-    if armed
-        StartTriggerLoop()
+    Note "color set to " hex
+}
+
+; Left Alt (the key still reaches the game): switches the hidden extra on or off. It needs a picked color.
+SecretToggle() {
+    global tbOn
+    if tbOn {
+        tbOn := false
+        ReleaseFire()
+        if AltBeep
+            SoundBeep 450, 40
+        return
+    }
+    if targetColor < 0 {
+        if AltBeep
+            SoundBeep 300, 60
+        return
+    }
+    tbOn := true
+    StartTriggerLoop()
+    if AltBeep
+        SoundBeep 800, 40
 }
 
 ; The aim point: the middle of the Roblox window, or the mouse pointer.
@@ -196,7 +218,7 @@ TriggerLoop() {
         return
     loopOn := true
     DllCall("winmm\timeBeginPeriod", "UInt", 1)
-    while armed && targetColor >= 0 {
+    while tbOn && targetColor >= 0 {
         TriggerTick()
         Sleep FirePollMs
     }
@@ -204,21 +226,22 @@ TriggerLoop() {
     loopOn := false
 }
 
-; Always on while armed: the shot starts in the same tick the outline is seen (no delay), the left button stays down while
+; Once switched on with Left Alt: the shot starts in the same tick the outline is seen (no delay), the left button stays down while
 ; the outline is at the aim point and is let go a moment after it is gone. Paused (button up) while the knife / jump sequence runs, so the knife is not swung by it.
 TriggerTick() {
-    global firing, lastMatch
-    if !armed
+    global firing, lastMatch, tbOn
+    if !tbOn
         return
     if !WinActive(WinMatch) {
-        Stop("Roblox lost focus")
+        tbOn := false
+        ReleaseFire()
         return
     }
     if busy {
         ReleaseFire()
         return
     }
-    if OutlineAtAim(firing ? HoldRadius : ScanRadius) {
+    if OutlineAtAim(ScanRadius) {
         lastMatch := A_TickCount
         if !firing {
             Click "Down"
