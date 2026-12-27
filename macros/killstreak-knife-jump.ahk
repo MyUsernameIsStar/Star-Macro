@@ -4,7 +4,7 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Colorbot on the player outline; mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.9
+; @version: v0.10
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -34,7 +34,9 @@ ScanRadius    := 20             ; the box searched is (2 * this + 1) pixels wide
 Tolerance     := 45             ; each of red, green and blue may differ from the picked color by this much
 MinPixels     := 1              ; so many matching pixels in the box count as "on a player" (raise it if stray pixels set it off)
 FirePollMs    := 3              ; pause between two searches of the box while armed (a search itself also takes a few ms)
-HoldGraceMs   := 60             ; after the last match the button stays down this long, so a flickering outline does not chop the shot
+HoldGraceMs   := 450            ; after the last match the button stays down this long: an automatic weapon keeps firing through
+                                ; recoil, muzzle flash and hit effects that hide the outline for a moment
+HoldRadius    := 60             ; while the button is held the box is this big (recoil moves the crosshair off the player)
 
 armed := false
 busy := false
@@ -51,7 +53,7 @@ if RegExMatch(saved, "^0x[0-9A-Fa-f]{6}$")
 CoordMode "Mouse", "Screen"
 CoordMode "Pixel", "Screen"
 
-boxSize := 2 * ScanRadius + 1
+boxSize := 2 * Max(ScanRadius, HoldRadius) + 1   ; the picture is made for the bigger box
 gDcScreen := DllCall("GetDC", "Ptr", 0, "Ptr")
 gDcMem := DllCall("CreateCompatibleDC", "Ptr", gDcScreen, "Ptr")
 header := Buffer(40, 0)
@@ -157,20 +159,24 @@ AimPoint(&ax, &ay) {
 }
 
 ; True when at least MinPixels pixels of the picked color (within Tolerance) are in the box around the aim point.
-OutlineAtAim() {
+OutlineAtAim(radius) {
     if !AimPoint(&ax, &ay)
         return false
-    if !DllCall("BitBlt", "Ptr", gDcMem, "Int", 0, "Int", 0, "Int", boxSize, "Int", boxSize
-        , "Ptr", gDcScreen, "Int", ax - ScanRadius, "Int", ay - ScanRadius, "UInt", 0x40CC0020)
+    side := 2 * radius + 1
+    if !DllCall("BitBlt", "Ptr", gDcMem, "Int", 0, "Int", 0, "Int", side, "Int", side
+        , "Ptr", gDcScreen, "Int", ax - radius, "Int", ay - radius, "UInt", 0x40CC0020)
         return false
     tr := (targetColor >> 16) & 0xFF, tg := (targetColor >> 8) & 0xFF, tb := targetColor & 0xFF
     found := 0
-    Loop boxSize * boxSize {
-        c := NumGet(gBits, (A_Index - 1) * 4, "UInt")
-        if Abs(((c >> 16) & 0xFF) - tr) <= Tolerance && Abs(((c >> 8) & 0xFF) - tg) <= Tolerance && Abs((c & 0xFF) - tb) <= Tolerance {
-            found++
-            if found >= MinPixels
-                return true
+    Loop side {
+        row := (A_Index - 1) * boxSize * 4
+        Loop side {
+            c := NumGet(gBits, row + (A_Index - 1) * 4, "UInt")
+            if Abs(((c >> 16) & 0xFF) - tr) <= Tolerance && Abs(((c >> 8) & 0xFF) - tg) <= Tolerance && Abs((c & 0xFF) - tb) <= Tolerance {
+                found++
+                if found >= MinPixels
+                    return true
+            }
         }
     }
     return false
@@ -212,7 +218,7 @@ TriggerTick() {
         ReleaseFire()
         return
     }
-    if OutlineAtAim() {
+    if OutlineAtAim(firing ? HoldRadius : ScanRadius) {
         lastMatch := A_TickCount
         if !firing {
             Click "Down"
