@@ -3,8 +3,8 @@
 ; @name: Killstreak Knife Jump
 ; @game: Roblox
 ; @category: Roblox macro
-; @desc: Knife on 3, double jump, back to the weapon on 1.
-; @version: v0.3
+; @desc: Mouse 4: knife on 3, double jump, weapon on 1, then fire while the outline is red.
+; @version: v0.4
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -25,17 +25,15 @@ EquipWaitMs   := [90, 160]      ; after the knife key, before the first jump (th
 JumpGapMs     := [150, 240]     ; between the first and the second jump press: the second one has to land in the air
 LandWaitMs    := [120, 220]     ; after the second jump press, before going back to the weapon
 AutoEveryMs   := 0              ; 0 = only when the sequence key is pressed; above 0 = also on its own every N ms while armed
-WatchPollMs   := 40             ; how often the outline spot is looked at while armed
+FirePollMs    := [15, 25]       ; how often the outline spot is looked at while mouse 4 is held
+FireDelayMs   := [40, 90]       ; between the outline turning red and the shot starting
 WatchRadius   := 2              ; the spot is a square of (2 * this + 1) pixels, so a thin outline is not missed by a pixel
 RedMin        := 150            ; a pixel counts as red when its red part is at least this high ...
 RedRatio      := 2.0            ; ... and at least this many times its green and its blue part (uncalibrated: check the color note)
-AfterRunMs    := [1500, 2500]   ; after a run, the outline is ignored for this long
 
 armed := false
 busy := false
 runs := 0
-wasRed := false
-ignoreUntil := 0
 WatchIni := A_AppData "\WrenchMacros\killstreak.ini"
 DirCreate A_AppData "\WrenchMacros"
 watchX := Integer(IniRead(WatchIni, "Watch", "x", "-1"))
@@ -67,19 +65,14 @@ Start() {
     SetStatus(true)
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
-    wasRed := false
-    ignoreUntil := 0
-    if watchX >= 0
-        SetTimer WatchTick, WatchPollMs
     Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
-        . (watchX >= 0 ? ", watching the outline" : ", no outline spot set: " Overlay_KeyOf("watch") " sets it") ")"
+        . (watchX >= 0 ? ", fires while the outline is red" : ", no outline spot set: " Overlay_KeyOf("watch") " sets it") ")"
 }
 
 Stop(reason) {
     global armed
     armed := false
     SetTimer AutoTick, 0
-    SetTimer WatchTick, 0
     ReleaseKeys()
     SetStatus(false)
     Note "killstreak macro OFF: " reason
@@ -97,16 +90,13 @@ AutoTick() {
 ; Hover the mouse on the outline of the bar and press the key: the spot is remembered (also for the next start).
 ; The note shows the color found there, so it can be checked against what the outline looks like when it turns red.
 SetWatch() {
-    global watchX, watchY, wasRed
+    global watchX, watchY
     MouseGetPos &x, &y
     watchX := x
     watchY := y
-    wasRed := false
     IniWrite x, WatchIni, "Watch", "x"
     IniWrite y, WatchIni, "Watch", "y"
     Note "outline spot set at " x "," y " (color there now: " Format("0x{:06X}", PixelGetColor(x, y)) ")"
-    if armed
-        SetTimer WatchTick, WatchPollMs
 }
 
 IsRed(c) {
@@ -125,25 +115,10 @@ SpotIsRed() {
     return false
 }
 
-; Runs the sequence once when the outline turns red (not again until it has been not red in between).
-WatchTick() {
-    global wasRed
-    if !armed || busy
-        return
-    if !WinActive(WinMatch) {
-        Stop("Roblox lost focus")
-        return
-    }
-    if A_TickCount < ignoreUntil
-        return
-    red := SpotIsRed()
-    if red && !wasRed
-        Trigger(true)
-    wasRed := red
-}
-
-Trigger(fromWatch := false) {
-    global armed, busy, runs, ignoreUntil
+; Mouse 4 pressed: knife, double jump, weapon. Then, as long as mouse 4 stays held, the left button is held down while the
+; outline spot is red and let go when it is not.
+Trigger() {
+    global armed, busy, runs
     if !armed {
         Note "not armed: press " Overlay_KeyOf("start") " first"
         return
@@ -156,9 +131,9 @@ Trigger(fromWatch := false) {
     }
     busy := true
     ok := RunSequence()
+    if ok && watchX >= 0
+        FireWhileRed()
     busy := false
-    if fromWatch
-        ignoreUntil := A_TickCount + Random(AfterRunMs[1], AfterRunMs[2])
     if ok {
         runs++
         SetState("Runs: " runs)
@@ -183,6 +158,28 @@ RunSequence() {
     if !Wait(LandWaitMs)
         return false
     return Tap(WeaponKey)
+}
+
+; The run key without its modifiers, as GetKeyState wants it (mouse 4 is "XButton1").
+RunKeyName() => RegExReplace(Overlay_KeyOf("run"), "^(?:(?:Ctrl|Alt|Shift|Win)\+)+")
+
+; The weapon is out again and mouse 4 is still down: shoot while the spot is red.
+FireWhileRed() {
+    firing := false
+    while GetKeyState(RunKeyName(), "P") && Ready() {
+        red := SpotIsRed()
+        if red && !firing {
+            Sleep Random(FireDelayMs[1], FireDelayMs[2])
+            Click "Down"
+            firing := true
+        } else if !red && firing {
+            Click "Up"
+            firing := false
+        }
+        Sleep Random(FirePollMs[1], FirePollMs[2])
+    }
+    if firing
+        Click "Up"
 }
 
 Tap(key) {
