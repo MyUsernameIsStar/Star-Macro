@@ -4,7 +4,7 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Knife on 3, double jump, back to the weapon on 1.
-; @version: v0.2
+; @version: v0.3
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -25,16 +25,30 @@ EquipWaitMs   := [90, 160]      ; after the knife key, before the first jump (th
 JumpGapMs     := [150, 240]     ; between the first and the second jump press: the second one has to land in the air
 LandWaitMs    := [120, 220]     ; after the second jump press, before going back to the weapon
 AutoEveryMs   := 0              ; 0 = only when the sequence key is pressed; above 0 = also on its own every N ms while armed
+WatchPollMs   := 40             ; how often the outline spot is looked at while armed
+WatchRadius   := 2              ; the spot is a square of (2 * this + 1) pixels, so a thin outline is not missed by a pixel
+RedMin        := 150            ; a pixel counts as red when its red part is at least this high ...
+RedRatio      := 2.0            ; ... and at least this many times its green and its blue part (uncalibrated: check the color note)
+AfterRunMs    := [1500, 2500]   ; after a run, the outline is ignored for this long
 
 armed := false
 busy := false
 runs := 0
+wasRed := false
+ignoreUntil := 0
+WatchIni := A_AppData "\WrenchMacros\killstreak.ini"
+DirCreate A_AppData "\WrenchMacros"
+watchX := Integer(IniRead(WatchIni, "Watch", "x", "-1"))
+watchY := Integer(IniRead(WatchIni, "Watch", "y", "-1"))
+CoordMode "Pixel", "Screen"
+CoordMode "Mouse", "Screen"
 
 OnExit(Cleanup)
 Overlay_Init("Killstreak Knife Jump", WinMatch, [
     Map("id", "start", "label", "Start", "default", "F9", "fn", Start, "show", true),
     Map("id", "stop", "label", "Stop", "default", "F10", "fn", () => Stop("stop key pressed"), "show", true),
-    Map("id", "run", "label", "Run sequence", "default", "XButton1", "fn", Trigger, "show", true)])
+    Map("id", "run", "label", "Run sequence", "default", "XButton1", "fn", Trigger, "show", true),
+    Map("id", "watch", "label", "Set outline spot", "default", "F8", "fn", SetWatch, "show", true)])
 SetState("Runs: 0")
 
 Ready() => armed && WinActive(WinMatch)
@@ -53,13 +67,19 @@ Start() {
     SetStatus(true)
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
-    Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops)"
+    wasRed := false
+    ignoreUntil := 0
+    if watchX >= 0
+        SetTimer WatchTick, WatchPollMs
+    Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
+        . (watchX >= 0 ? ", watching the outline" : ", no outline spot set: " Overlay_KeyOf("watch") " sets it") ")"
 }
 
 Stop(reason) {
     global armed
     armed := false
     SetTimer AutoTick, 0
+    SetTimer WatchTick, 0
     ReleaseKeys()
     SetStatus(false)
     Note "killstreak macro OFF: " reason
@@ -74,8 +94,56 @@ AutoTick() {
     Trigger()
 }
 
-Trigger() {
-    global armed, busy, runs
+; Hover the mouse on the outline of the bar and press the key: the spot is remembered (also for the next start).
+; The note shows the color found there, so it can be checked against what the outline looks like when it turns red.
+SetWatch() {
+    global watchX, watchY, wasRed
+    MouseGetPos &x, &y
+    watchX := x
+    watchY := y
+    wasRed := false
+    IniWrite x, WatchIni, "Watch", "x"
+    IniWrite y, WatchIni, "Watch", "y"
+    Note "outline spot set at " x "," y " (color there now: " Format("0x{:06X}", PixelGetColor(x, y)) ")"
+    if armed
+        SetTimer WatchTick, WatchPollMs
+}
+
+IsRed(c) {
+    r := (c >> 16) & 0xFF, g := (c >> 8) & 0xFF, b := c & 0xFF
+    return r >= RedMin && r >= g * RedRatio && r >= b * RedRatio
+}
+
+SpotIsRed() {
+    Loop 2 * WatchRadius + 1 {
+        dx := A_Index - 1 - WatchRadius
+        Loop 2 * WatchRadius + 1 {
+            if IsRed(PixelGetColor(watchX + dx, watchY + A_Index - 1 - WatchRadius))
+                return true
+        }
+    }
+    return false
+}
+
+; Runs the sequence once when the outline turns red (not again until it has been not red in between).
+WatchTick() {
+    global wasRed
+    if !armed || busy
+        return
+    if !WinActive(WinMatch) {
+        Stop("Roblox lost focus")
+        return
+    }
+    if A_TickCount < ignoreUntil
+        return
+    red := SpotIsRed()
+    if red && !wasRed
+        Trigger(true)
+    wasRed := red
+}
+
+Trigger(fromWatch := false) {
+    global armed, busy, runs, ignoreUntil
     if !armed {
         Note "not armed: press " Overlay_KeyOf("start") " first"
         return
@@ -89,6 +157,8 @@ Trigger() {
     busy := true
     ok := RunSequence()
     busy := false
+    if fromWatch
+        ignoreUntil := A_TickCount + Random(AfterRunMs[1], AfterRunMs[2])
     if ok {
         runs++
         SetState("Runs: " runs)
