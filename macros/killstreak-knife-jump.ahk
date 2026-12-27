@@ -4,7 +4,7 @@
 ; @game: Roblox
 ; @category: Roblox macro
 ; @desc: Colorbot on the player outline; mouse 4: knife on 3, double jump, weapon on 1.
-; @version: v0.8
+; @version: v0.9
 ; @color: C23B2B
 ; @icon: KS
 ; @order: 2
@@ -33,7 +33,7 @@ AimAt         := "center"       ; "center" = middle of the Roblox window (crossh
 ScanRadius    := 20             ; the box searched is (2 * this + 1) pixels wide and high, around the aim point
 Tolerance     := 45             ; each of red, green and blue may differ from the picked color by this much
 MinPixels     := 1              ; so many matching pixels in the box count as "on a player" (raise it if stray pixels set it off)
-FirePollMs    := 10             ; how often the box is searched while armed
+FirePollMs    := 3              ; pause between two searches of the box while armed (a search itself also takes a few ms)
 HoldGraceMs   := 60             ; after the last match the button stays down this long, so a flickering outline does not chop the shot
 
 armed := false
@@ -41,6 +41,7 @@ busy := false
 runs := 0
 firing := false
 lastMatch := 0
+loopOn := false
 targetColor := -1
 ColorIni := A_AppData "\WrenchMacros\killstreak.ini"
 DirCreate A_AppData "\WrenchMacros"
@@ -89,7 +90,7 @@ Start() {
     if AutoEveryMs > 0
         SetTimer AutoTick, AutoEveryMs
     if targetColor >= 0
-        SetTimer TriggerTick, FirePollMs
+        StartTriggerLoop()
     Note "killstreak macro armed (" Overlay_KeyOf("run") " runs the sequence, " Overlay_KeyOf("stop") " stops"
         . (targetColor >= 0 ? ", shoots when the outline is at the aim point" : ", no outline color yet: " Overlay_KeyOf("pick") " picks it") ")"
 }
@@ -98,7 +99,6 @@ Stop(reason) {
     global armed
     armed := false
     SetTimer AutoTick, 0
-    SetTimer TriggerTick, 0
     ReleaseFire()
     ReleaseKeys()
     SetStatus(false)
@@ -138,7 +138,7 @@ PickColor() {
     IniWrite hex, ColorIni, "Outline", "color"
     Note "outline color set to " hex " (tolerance " Tolerance ", at least " MinPixels " pixel(s) in the box)"
     if armed
-        SetTimer TriggerTick, FirePollMs
+        StartTriggerLoop()
 }
 
 ; The aim point: the middle of the Roblox window, or the mouse pointer.
@@ -174,6 +174,28 @@ OutlineAtAim() {
         }
     }
     return false
+}
+
+; A timer cannot run every 3 ms (Windows timers tick about every 10 to 15 ms), so this is a loop with its own short
+; pauses. The system clock is set to 1 ms steps while it runs, so Sleep 3 really is about 3 ms. It ends when the macro stops.
+StartTriggerLoop() {
+    if loopOn
+        return
+    SetTimer TriggerLoop, -1
+}
+
+TriggerLoop() {
+    global loopOn
+    if loopOn
+        return
+    loopOn := true
+    DllCall("winmm\timeBeginPeriod", "UInt", 1)
+    while armed && targetColor >= 0 {
+        TriggerTick()
+        Sleep FirePollMs
+    }
+    DllCall("winmm\timeEndPeriod", "UInt", 1)
+    loopOn := false
 }
 
 ; Always on while armed: the shot starts in the same tick the outline is seen (no delay), the left button stays down while
